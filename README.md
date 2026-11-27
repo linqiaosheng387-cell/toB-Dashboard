@@ -199,10 +199,6 @@ Account management and granular module / field access control.
 
 ![Permissions](docs/images/permissions.png)
 
-## Deployment
 
-For a Linux server deployment (Nginx reverse proxy, process management and firewall), refer to `服务器部署文档-HCE.md`.
 
-## License
 
-Released under the [MIT License](LICENSE).
