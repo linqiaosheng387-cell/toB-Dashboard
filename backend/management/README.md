@@ -98,7 +98,7 @@ C:\Users\work\Anaconda4\python.exe
 | `MGMT_DB_USER` | root | 数据库用户 |
 | `MGMT_DB_PASSWORD` | root | 数据库密码 |
 | `MGMT_DB_NAME` | fleet_management | 数据库名 |
-| `MGMT_CORS_ORIGINS` | http://localhost:5173,http://localhost:4173 | 额外放行的前端来源（逗号分隔） |
+| `MGMT_CORS_ORIGINS` | http://localhost:8685,http://localhost:4173 | 额外放行的前端来源（逗号分隔） |
 | `MGMT_PBKDF2_ITERATIONS` | 260000 | 密码哈希迭代次数（越大越安全、越慢） |
 
 **关于 CORS**：除了上面显式配置的来源，后端还内置了一条正则，自动放行所有本地端口

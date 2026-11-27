@@ -7,11 +7,13 @@ from pydantic import BaseModel, ConfigDict, Field
 class AccountCreate(BaseModel):
     account: str = Field(min_length=3, max_length=128)
     password: str = Field(min_length=1, max_length=128)
+    company_id: int = Field(default=0, ge=0)
     company: str = Field(min_length=1, max_length=128)
     resource_keys: list[str] = Field(default_factory=list)
 
 
 class AccountUpdate(BaseModel):
+    company_id: int | None = Field(default=None, ge=0)
     company: str | None = None
     password: str | None = None
     status: str | None = Field(default=None, pattern="^(active|blocked)$")
@@ -23,6 +25,7 @@ class AccountOut(BaseModel):
 
     id: int
     account: str
+    company_id: int
     company: str
     status: str
     created_at: datetime

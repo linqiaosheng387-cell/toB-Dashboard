@@ -23,9 +23,18 @@ class AccountRepository:
     def exists(self, account: str) -> bool:
         return self.get_by_name(account) is not None
 
-    def create(self, account: str, password_hash: str, company: str) -> Account:
+    def create(
+        self,
+        account: str,
+        password_hash: str,
+        company: str,
+        company_id: int = 0,
+    ) -> Account:
         record = Account(
-            account=account, password_hash=password_hash, company=company
+            account=account,
+            password_hash=password_hash,
+            company_id=company_id,
+            company=company,
         )
         self.db.add(record)
         self.db.flush()

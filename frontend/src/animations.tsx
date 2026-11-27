@@ -14,11 +14,17 @@ export function useCountUp(target: number, duration = 900): number {
   const [display, setDisplay] = useState(0)
   const currentRef = useRef(0)
   const rafRef = useRef(0)
+  const fallbackRef = useRef(0)
 
   useEffect(() => {
     const from = currentRef.current
     const runDuration = prefersReducedMotion() ? 1 : duration
     let startTime: number | null = null
+
+    const finish = () => {
+      currentRef.current = target
+      setDisplay(target)
+    }
 
     const tick = (now: number) => {
       if (startTime === null) startTime = now
@@ -30,12 +36,22 @@ export function useCountUp(target: number, duration = 900): number {
       if (progress < 1) {
         rafRef.current = requestAnimationFrame(tick)
       } else {
-        currentRef.current = target
+        finish()
       }
     }
 
     rafRef.current = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafRef.current)
+    // 兜底：页面处于 hidden 时浏览器不触发 requestAnimationFrame，
+    // 用 setTimeout 保证动画时长过后仍能显示最终值，而不是一直停在 0。
+    fallbackRef.current = window.setTimeout(() => {
+      cancelAnimationFrame(rafRef.current)
+      finish()
+    }, runDuration + 150)
+
+    return () => {
+      cancelAnimationFrame(rafRef.current)
+      clearTimeout(fallbackRef.current)
+    }
   }, [target, duration])
 
   return display

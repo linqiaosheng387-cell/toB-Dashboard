@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import {
-  Button, Form, Input, Modal, Popconfirm, Space, Table, Tag, Typography, message,
+  App as AntApp, Button, Form, Input, Modal, Popconfirm, Space, Table, Tag, Typography,
 } from 'antd'
 
 import {
@@ -30,6 +30,7 @@ interface TemplateFormProps {
 
 function TemplateForm({ template, onCancel, onSaved }: TemplateFormProps) {
   const { t } = useI18n()
+  const { message } = AntApp.useApp()
   const [name, setName] = useState(template?.name ?? '')
   const [description, setDescription] = useState(template?.description ?? '')
   const [saving, setSaving] = useState(false)
@@ -115,6 +116,7 @@ export function TemplateManagerModal({
   onChanged,
 }: TemplateManagerModalProps) {
   const { t } = useI18n()
+  const { message } = AntApp.useApp()
   const [templates, setTemplates] = useState<TemplateDetail[]>([])
   const [editing, setEditing] = useState<TemplateDetail | 'new' | null>(null)
   const [loading, setLoading] = useState(false)

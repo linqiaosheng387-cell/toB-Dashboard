@@ -25,7 +25,7 @@
 | `field` | 表格数据字段（列） | `orders.field.approval` |
 
 四个模块 key：`overview`（数据总览）、`employees`（员工详情）、`orders`（订单明细）、`recharge`（充值明细）。
-全系统共 **47 个权限点**（4 个模块 + 43 个资源）。
+全系统共 **50 个权限点**（4 个模块 + 46 个资源）。
 
 **语义约定**：某账号的权限列表里"出现"某个 key = 该资源可见；未出现 = 不可见。后端会自动过滤掉不存在的 key，不会报错。
 
@@ -214,4 +214,4 @@ location /api/v1/ {
 }
 ```
 
-本地开发已开启 CORS，默认放行 `http://localhost:5173` 与 `http://localhost:4173`，可通过环境变量 `MGMT_CORS_ORIGINS` 调整。
+本地开发已开启 CORS，默认放行 `http://localhost:8685` 与 `http://localhost:4173`，可通过环境变量 `MGMT_CORS_ORIGINS` 调整。

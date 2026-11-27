@@ -1,29 +1,24 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import {
-  Button, Drawer, Form, Input, Modal, Select, Space, Spin, Typography, message,
+  App as AntApp, Button, Drawer, Form, Input, Modal, Select, Space, Spin, Typography,
 } from 'antd'
 
 import {
   ApiError,
   managementApi,
   type AccountDetail,
+  type CompanyInfo,
   type TemplateDetail,
 } from '../../services/managementApi'
 import { ModulePermissionPanel } from './ModulePermissionPanel'
-import { PERMISSION_MODULES } from './permissionCatalog'
+import { ALL_RESOURCES, PERMISSION_MODULES } from './permissionCatalog'
 import { TemplateManagerModal } from './TemplateManagerModal'
 import { TemplateQuickApply } from './TemplateQuickApply'
 import { usePermissionSelection } from './usePermissionSelection'
 import { useI18n } from '../../i18n/LanguageContext'
 
 const { Text } = Typography
-
-const COMPANY_OPTIONS = [
-  'Acme Mobility Ltd.',
-  'Lagos Ride Co.',
-  'BlueCabs Nigeria',
-]
 
 export interface AccountEditorModalProps {
   mode: 'new' | 'edit'
@@ -39,14 +34,33 @@ export function AccountEditorModal({
   onSaved,
 }: AccountEditorModalProps) {
   const { t } = useI18n()
+  const { message } = AntApp.useApp()
   const [account, setAccount] = useState('')
   const [password, setPassword] = useState('')
-  const [company, setCompany] = useState(COMPANY_OPTIONS[0])
+  const [companies, setCompanies] = useState<CompanyInfo[]>([])
+  const [companyId, setCompanyId] = useState<number | undefined>(undefined)
   const [templates, setTemplates] = useState<TemplateDetail[]>([])
   const [tplManagerOpen, setTplManagerOpen] = useState(false)
   const [loading, setLoading] = useState(mode === 'edit')
   const [saving, setSaving] = useState(false)
-  const selection = usePermissionSelection([])
+  // 新建账号：默认勾选全部权限点（含行程公里数）；编辑模式由 loadAccount 覆盖
+  const selection = usePermissionSelection(
+    mode === 'new' ? ALL_RESOURCES.map((resource) => resource.key) : [],
+  )
+
+  const selectedCompany = companies.find((item) => item.company_id === companyId)
+
+  const loadCompanies = useCallback(async () => {
+    try {
+      const list = await managementApi.listCompanies()
+      setCompanies(list)
+      if (mode === 'new') {
+        setCompanyId(list[0]?.company_id)
+      }
+    } catch (error) {
+      message.error(error instanceof ApiError ? error.message : t('admin.loadCompaniesFailed'))
+    }
+  }, [mode])
 
   const loadTemplates = useCallback(async () => {
     try {
@@ -62,7 +76,7 @@ export function AccountEditorModal({
     try {
       const detail: AccountDetail = await managementApi.getAccount(accountId)
       setAccount(detail.account)
-      setCompany(detail.company)
+      setCompanyId(detail.company_id)
       selection.applyKeys(detail.resource_keys)
     } catch (error) {
       message.error(error instanceof ApiError ? error.message : t('admin.loadAccountFailed'))
@@ -72,9 +86,10 @@ export function AccountEditorModal({
   }, [mode, accountId])
 
   useEffect(() => {
+    loadCompanies()
     loadTemplates()
     loadAccount()
-  }, [loadTemplates, loadAccount])
+  }, [loadCompanies, loadTemplates, loadAccount])
 
   const applyTemplate = (template: TemplateDetail) => {
     selection.applyKeys(template.resource_keys)
@@ -86,19 +101,25 @@ export function AccountEditorModal({
       message.warning(t('admin.fillAccountPassword'))
       return
     }
+    if (companyId === undefined || !selectedCompany) {
+      message.warning(t('admin.companyRequired'))
+      return
+    }
     setSaving(true)
     try {
       if (mode === 'new') {
         await managementApi.createAccount({
           account: account.trim(),
           password,
-          company,
+          company_id: companyId,
+          company: selectedCompany.company_name,
           resource_keys: selection.keys,
         })
         message.success(t('admin.accountCreated'))
       } else if (accountId !== undefined) {
         await managementApi.updateAccount(accountId, {
-          company,
+          company_id: companyId,
+          company: selectedCompany.company_name,
           resource_keys: selection.keys,
           ...(password ? { password } : {}),
         })
@@ -135,9 +156,15 @@ export function AccountEditorModal({
       </Form.Item>
       <Form.Item label={t('admin.company')}>
         <Select
-          value={company}
-          options={COMPANY_OPTIONS.map((value) => ({ value }))}
-          onChange={setCompany}
+          value={companyId}
+          placeholder={t('admin.companyPlaceholder')}
+          options={companies.map((item) => ({
+            value: item.company_id,
+            label: item.company_name,
+          }))}
+          onChange={setCompanyId}
+          showSearch
+          optionFilterProp="label"
         />
       </Form.Item>
 

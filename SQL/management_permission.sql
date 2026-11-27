@@ -40,6 +40,7 @@ CREATE TABLE tob_accounts (
   id             BIGINT       NOT NULL PRIMARY KEY AUTO_INCREMENT,
   account        VARCHAR(128) NOT NULL UNIQUE,
   password_hash  VARCHAR(255) NOT NULL,
+  company_id     BIGINT       NOT NULL DEFAULT 0 COMMENT '关联 gac_user.company_info.company_id，0=未绑定/超管',
   company        VARCHAR(128) NOT NULL,
   status         ENUM('active','blocked') NOT NULL DEFAULT 'active',
   created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -90,7 +91,7 @@ CREATE TABLE tob_account_permission_items (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- =====================================================================
--- 初始化数据：权限资源字典（4 个模块 + 43 个资源 = 47 个权限点）
+-- 初始化数据：权限资源字典（4 个模块 + 46 个资源 = 50 个权限点）
 -- =====================================================================
 
 -- 数据总览 overview（模块 + 5 指标块 + 3 可视化）
@@ -122,7 +123,7 @@ INSERT INTO tob_permission_resources (resource_key, module_key, resource_type, r
 ('employees.field.income',                'employees', 'field',  '本月被充值金额',12),
 ('employees.field.actions',               'employees', 'field',  '操作',          13);
 
--- 订单明细 orders（模块 + 2 指标块 + 12 数据字段）
+-- 订单明细 orders（模块 + 2 指标块 + 13 数据字段）
 INSERT INTO tob_permission_resources (resource_key, module_key, resource_type, resource_name, sort_order) VALUES
 ('orders.module',                         'orders', 'module', '订单明细',      0),
 ('orders.metric.order_count',             'orders', 'metric', '订单数',        1),
@@ -135,35 +136,35 @@ INSERT INTO tob_permission_resources (resource_key, module_key, resource_type, r
 ('orders.field.time',                     'orders', 'field',  '订单创建时间',  8),
 ('orders.field.start_city',               'orders', 'field',  '起点城市',      9),
 ('orders.field.end_city',                 'orders', 'field',  '终点城市',     10),
-('orders.field.approval',                 'orders', 'field',  '审批状态',     11),
-('orders.field.compliance',               'orders', 'field',  '合规状态',     12),
-('orders.field.process',                  'orders', 'field',  '处理状态',     13);
+('orders.field.distance',                 'orders', 'field',  '行程公里数',   11),
+('orders.field.approval',                 'orders', 'field',  '审批状态',     12),
+('orders.field.compliance',               'orders', 'field',  '合规状态',     13),
+('orders.field.process',                  'orders', 'field',  '处理状态',     14);
 
--- 充值明细 recharge（模块 + 3 指标块 + 6 数据字段）
+-- 充值明细 recharge（模块 + 3 指标块 + 8 数据字段；数据源为 gac_pay.pay_sub_account_journal）
 INSERT INTO tob_permission_resources (resource_key, module_key, resource_type, resource_name, sort_order) VALUES
 ('recharge.module',                       'recharge', 'module', '充值明细',      0),
 ('recharge.metric.total_amount',          'recharge', 'metric', '充值总金额',    1),
 ('recharge.metric.queue_count',           'recharge', 'metric', '充值队列数',    2),
 ('recharge.metric.employee_count',        'recharge', 'metric', '被充值员工数',  3),
-('recharge.field.id',                     'recharge', 'field',  '被充值员工 ID', 4),
-('recharge.field.name',                   'recharge', 'field',  '员工姓名',      5),
-('recharge.field.amount',                'recharge', 'field',  '充值金额',      6),
-('recharge.field.time',                   'recharge', 'field',  '充值时间',      7),
-('recharge.field.status',                 'recharge', 'field',  '充值状态',      8),
-('recharge.field.result',                 'recharge', 'field',  '处理结果',      9);
+('recharge.field.recharge_id',           'recharge', 'field',  '充值记录 ID',   4),
+('recharge.field.id',                     'recharge', 'field',  '用户 ID',       5),
+('recharge.field.phone',                  'recharge', 'field',  '用户手机号',    6),
+('recharge.field.amount',                'recharge', 'field',  '充值金额',      7),
+('recharge.field.wallet_after',           'recharge', 'field',  '充值后钱包金额', 8),
+('recharge.field.time',                   'recharge', 'field',  '充值时间',      9),
+('recharge.field.status',                 'recharge', 'field',  '充值状态',     10),
+('recharge.field.result',                 'recharge', 'field',  '处理结果',     11);
 
 -- =====================================================================
 -- 初始化数据：账号
---   admin   管理员，密码 12345678
---   finance 企业账号，默认密码 123456（PBKDF2-SHA256 哈希存储）
+--   仅保留 admin 一个管理员（密码 12345678，PBKDF2-SHA256 哈希存储）
+--   admin 为超管，company_id=0 不绑定具体公司；其余账号由用户在界面自行创建
 -- =====================================================================
-INSERT INTO tob_accounts (account, password_hash, company, status, created_at, last_login_at) VALUES
+INSERT INTO tob_accounts (account, password_hash, company_id, company, status, created_at, last_login_at) VALUES
 ('admin',
  'pbkdf2_sha256$260000$fa177389ba04829c35d882b87788136e$425bc85befe2f3a6ec22e29048bd91995c8dfdc6fb4ed8428f533e38b61893d2',
- 'Acme Mobility Ltd.', 'active', '2026-04-12 10:20:00', '2026-10-30 14:26:00'),
-('finance@acme.com',
- 'pbkdf2_sha256$260000$099cc828bed9bcf51216a9faa1a7652b$e7e0131f415f2410e4453f1bc07ddf8f7d4db2608b3e6545181ab04064f7808b',
- 'Acme Mobility Ltd.', 'active', '2026-06-08 16:43:00', '2026-10-30 13:58:00');
+ 0, '系统管理员', 'active', '2026-04-12 10:20:00', '2026-10-30 14:26:00');
 
 -- =====================================================================
 -- 初始化数据：内置权限模板
@@ -184,7 +185,7 @@ WHERE module_key IN ('overview', 'recharge');
 
 -- =====================================================================
 -- 初始化数据：账号权限
--- admin   -> 全量；finance -> 数据总览 + 充值明细
+-- admin -> 全量（全部 50 个权限点）
 -- =====================================================================
 INSERT INTO tob_account_permission_items (account_id, resource_key, enabled)
 SELECT a.id, r.resource_key, 1
@@ -192,9 +193,69 @@ FROM tob_accounts a
 CROSS JOIN tob_permission_resources r
 WHERE a.account = 'admin';
 
-INSERT INTO tob_account_permission_items (account_id, resource_key, enabled)
-SELECT a.id, r.resource_key, 1
-FROM tob_accounts a
-CROSS JOIN tob_permission_resources r
-WHERE a.account = 'finance@acme.com'
-  AND r.module_key IN ('overview', 'recharge');
+-- =====================================================================
+-- 充值明细本地表：gac_pay.pay_sub_account_journal 加工后的同步副本
+--   由单应用 lifespan 每两小时同步一次（启动时立即同步一次）
+--   仅取 sub_account_type=7 且 journal_desc 为充值/绑定企业钱包的行
+--   跨库 join gac_user 取 phone 与 company_id；匹配不到公司的行直接丢弃
+--   recharge_id 对应 pay_sub_account_journal.id，用于幂等 upsert
+--   状态/处理结果当前统一写死为 COMPLETED
+-- =====================================================================
+DROP TABLE IF EXISTS tob_recharge_records;
+CREATE TABLE tob_recharge_records (
+  id             BIGINT        NOT NULL PRIMARY KEY AUTO_INCREMENT,
+  recharge_id    BIGINT UNSIGNED NOT NULL COMMENT '对应 pay_sub_account_journal.id，幂等同步用',
+  employee_id    VARCHAR(32)   DEFAULT NULL COMMENT '用户 ID（pay_sub_account_journal.user_id）',
+  company_id     VARCHAR(32)   NOT NULL COMMENT '公司 ID（gac_user.user_company.company_id）',
+  phone          VARCHAR(32)   NOT NULL COMMENT '用户手机号（gac_user.user.phone）',
+  actual_amount  DECIMAL(20,2) NOT NULL COMMENT '充值金额（pay_sub_account_journal.amount）',
+  balance_after  DECIMAL(20,2) NOT NULL COMMENT '充值后钱包金额（pay_sub_account_journal.sum_amount）',
+  rpa_status     VARCHAR(16)   NOT NULL COMMENT '充值状态（当前写死 COMPLETED）',
+  result_label   VARCHAR(64)   NOT NULL COMMENT '处理结果 code（当前写死 COMPLETED）',
+  create_time    DATETIME      NOT NULL COMMENT '充值时间（pay_sub_account_journal.create_time）',
+  synced_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '同步时间',
+  UNIQUE KEY uk_recharge_id (recharge_id),
+  INDEX idx_recharge_company (company_id),
+  INDEX idx_recharge_employee (employee_id),
+  INDEX idx_recharge_status (rpa_status),
+  INDEX idx_recharge_create (create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  COMMENT='充值明细本地同步表（加工自 gac_pay.pay_sub_account_journal）';
+
+-- =====================================================================
+-- 订单明细本地表：gac_order.order_info + 审批表 corporate_daily_audit_0610
+--   由单应用 lifespan 每小时同步一次（启动时立即同步一次）
+--   仅取 order_info.status=9、user_company_id>0、create_time>=2026-05-01 的企业订单
+--   审批三标志来自同库 corporate_daily_audit_0610，按 order_id 关联，无审计行默认 0
+--   order_id 对应 gac_order.order_info.order_id，用于幂等 upsert
+--   dept_id 暂存 user_company_dept_id，当前不下发前端
+-- =====================================================================
+DROP TABLE IF EXISTS tob_order_records;
+CREATE TABLE tob_order_records (
+  id               BIGINT        NOT NULL PRIMARY KEY AUTO_INCREMENT,
+  order_id         BIGINT        NOT NULL COMMENT '对应 gac_order.order_info.order_id，幂等同步用',
+  company_id       VARCHAR(32)   NOT NULL COMMENT '公司 ID（order_info.user_company_id）',
+  dept_id          BIGINT        NOT NULL DEFAULT 0 COMMENT '部门 ID（user_company_dept_id，暂存不下发）',
+  user_id          BIGINT        NOT NULL COMMENT '用户 ID（order_info.user_id）',
+  driver_id        INT           DEFAULT NULL COMMENT '司机 ID（order_info.driver_id）',
+  phone            VARCHAR(20)   NOT NULL DEFAULT '' COMMENT '乘客电话（order_info.user_phone）',
+  start_city       VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '起点城市编码',
+  end_city         VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '终点城市编码',
+  total_amount     DECIMAL(8,2)  NOT NULL DEFAULT 0.00 COMMENT '订单金额（charge_total_amount）',
+  distance         DECIMAL(8,2)  NOT NULL DEFAULT 0.00 COMMENT '行驶公里数（charge_distance，km）',
+  audit_matched    TINYINT       NOT NULL DEFAULT 0 COMMENT '是否命中审批表：0-未命中（未审批，三态显示横杠），1-已命中',
+  is_approved      TINYINT       NOT NULL DEFAULT 0 COMMENT '审批标志：0-未审批，1-已审批',
+  is_violation     TINYINT       NOT NULL DEFAULT 0 COMMENT '合规标志：0-正常，1-违规',
+  violation_solved TINYINT       NOT NULL DEFAULT 0 COMMENT '处理标志：0-未处理，1-已处理',
+  create_time      DATETIME      DEFAULT NULL COMMENT '订单创建时间（order_info.create_time）',
+  synced_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '同步时间',
+  UNIQUE KEY uk_order_id (order_id),
+  INDEX idx_order_company (company_id),
+  INDEX idx_order_user (user_id),
+  INDEX idx_order_matched (audit_matched),
+  INDEX idx_order_approved (is_approved),
+  INDEX idx_order_violation (is_violation),
+  INDEX idx_order_solved (violation_solved),
+  INDEX idx_order_create (create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  COMMENT='订单明细本地同步表（加工自 gac_order.order_info 与 corporate_daily_audit_0610）';

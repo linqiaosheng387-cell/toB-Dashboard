@@ -4,6 +4,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from ..core.security import hash_password, verify_password
+from ..core.tokens import create_access_token
 from ..repositories import (
     AccountRepository,
     PermissionRepository,
@@ -38,6 +39,7 @@ class AccountService:
         record = self.accounts.create(
             account=payload.account,
             password_hash=hash_password(payload.password),
+            company_id=payload.company_id,
             company=payload.company,
         )
         valid_keys = self.resources.existing_keys(set(payload.resource_keys))
@@ -47,6 +49,8 @@ class AccountService:
 
     def update(self, account_id: int, payload: AccountUpdate) -> AccountDetail:
         record = self._require_account(account_id)
+        if payload.company_id is not None:
+            record.company_id = payload.company_id
         if payload.company is not None:
             record.company = payload.company
         if payload.password is not None:
@@ -81,8 +85,22 @@ class AccountService:
             raise ServiceError("账号已被封锁，请联系管理员", 403)
         record.last_login_at = datetime.now()
         self.db.commit()
+        return self._build_grant(record, create_access_token(record.account))
+
+    def grant_for_token(self, account: str) -> LoginGrant:
+        """Build a login grant for an already authenticated token (/auth/me)."""
+        record = self.accounts.get_by_name(account)
+        if record is None:
+            raise ServiceError("账号不存在", 401)
+        if record.status == "blocked":
+            raise ServiceError("账号已被封锁，请联系管理员", 403)
+        return self._build_grant(record, create_access_token(record.account))
+
+    def _build_grant(self, record, access_token: str) -> LoginGrant:
         return LoginGrant(
+            access_token=access_token,
             account=record.account,
+            company_id=record.company_id,
             company=record.company,
             status=record.status,
             resource_keys=self.permissions.get_account_keys(record.id),
@@ -123,6 +141,7 @@ class AccountService:
         return AccountDetail(
             id=record.id,
             account=record.account,
+            company_id=record.company_id,
             company=record.company,
             status=record.status,
             created_at=record.created_at,

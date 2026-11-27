@@ -1,56 +1,116 @@
-import type { OverviewDataSource, OverviewMonth, OverviewSnapshot, OrderComposition, WeekSpend } from './types'
+import type {
+  DailyTrend,
+  DailyTrendPoint,
+  DashboardCompany,
+  MonthlyOverviewMetrics,
+  OrderComposition,
+  OverviewDataSource,
+  OverviewMonth,
+  OverviewSnapshot,
+} from './types'
 
-const snapshot: OverviewSnapshot = {
-  balances: { available: 38600, company: 128460 },
-  employeeCount: 248,
+const API_BASE =
+  (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api/v1'
+
+const TOKEN_KEY = 'app-auth-token'
+
+// Company scope is set by the header company Select; the data methods stay
+// signature-compatible with the original component.
+let companyId: number | undefined
+
+export function setDashboardCompany(next: number | undefined) {
+  companyId = next
 }
 
-const monthFixtures: Record<string, { metrics: { rechargeAmount: number; spendAmount: number; orderCount: number; rechargeChangePercent: number; spendChangePercent: number; orderChangePercent: number }; weeklySpend: WeekSpend[] }> = {
-  '2026-09': {
-    metrics: { rechargeAmount: 78200, spendAmount: 66480, orderCount: 16104, rechargeChangePercent: 8.4, spendChangePercent: -3.1, orderChangePercent: 11.7 },
-    weeklySpend: [{ week: 1, amount: 14520 }, { week: 2, amount: 15650 }, { week: 3, amount: 17400 }, { week: 4, amount: 18910 }],
-  },
-  '2026-10': {
-    metrics: { rechargeAmount: 86200, spendAmount: 74820.5, orderCount: 18642, rechargeChangePercent: 8.4, spendChangePercent: -3.1, orderChangePercent: 11.7 },
-    weeklySpend: [{ week: 1, amount: 16420 }, { week: 2, amount: 17280 }, { week: 3, amount: 18540 }, { week: 4, amount: 22580.5 }],
-  },
-  '2026-11': {
-    metrics: { rechargeAmount: 24800, spendAmount: 21360, orderCount: 6350, rechargeChangePercent: 8.4, spendChangePercent: -3.1, orderChangePercent: 11.7 },
-    weeklySpend: [{ week: 1, amount: 21360 }, { week: 2, amount: 0 }, { week: 3, amount: 0 }, { week: 4, amount: 0 }],
-  },
-}
-
-function getMonthFixture(month: OverviewMonth) {
-  const fixture = monthFixtures[month]
-  if (fixture) return fixture
-
-  const seed = Number(month.replace('-', '')) || 202601
-  const rechargeAmount = 70000 + (seed % 13) * 1250
-  const spendAmount = rechargeAmount * 0.86
-  const orderCount = Math.round(spendAmount / 4.1)
-  const shares = [0.22, 0.24, 0.25, 0.29]
-  return {
-    metrics: { rechargeAmount, spendAmount, orderCount, rechargeChangePercent: 8.4, spendChangePercent: -3.1, orderChangePercent: 11.7 },
-    weeklySpend: shares.map((share, index) => ({ week: (index + 1) as 1 | 2 | 3 | 4, amount: Math.round(spendAmount * share) })),
+function readToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? ''
+  } catch {
+    return ''
   }
 }
 
-/**
- * Local demo adapter for the API contract. Replace the method bodies with HTTP
- * requests when the backend is ready; the overview UI depends only on this interface.
- */
+async function getJson<T>(
+  path: string,
+  query: Record<string, string | undefined> = {}
+): Promise<T> {
+  const params = new URLSearchParams()
+  if (companyId !== undefined) params.set('company_id', String(companyId))
+  Object.entries(query).forEach(([key, value]) => {
+    if (value !== undefined) params.set(key, value)
+  })
+  const suffix = params.toString()
+  const response = await fetch(
+    `${API_BASE}${path}${suffix ? `?${suffix}` : ''}`,
+    { headers: { Authorization: `Bearer ${readToken()}` } }
+  )
+  if (!response.ok) {
+    let detail = response.statusText
+    try {
+      const body = await response.json()
+      if (typeof body.detail === 'string') detail = body.detail
+    } catch {
+      // Keep the status text when the error body is not JSON.
+    }
+    throw new Error(detail)
+  }
+  return (await response.json()) as T
+}
+
 export const overviewDataSource: OverviewDataSource = {
-  async getSnapshot() {
-    return snapshot
+  async getCompanies(): Promise<DashboardCompany[]> {
+    const data = await getJson<{ items: DashboardCompany[] }>(
+      '/data-dashboard/companies'
+    )
+    return data.items
   },
-  async getMonthlyMetrics(month) {
-    return getMonthFixture(month).metrics
+
+  async getSnapshot(): Promise<OverviewSnapshot> {
+    const data = await getJson<{
+      available_balance: string
+      employee_count: number
+    }>('/data-dashboard/snapshot')
+    // Corporate allocation balance comes from the daily Lagride snapshot.
+    return {
+      balances: { available: Number(data.available_balance), company: undefined },
+      employeeCount: data.employee_count,
+    }
   },
-  async getWeeklySpend(month) {
-    return getMonthFixture(month).weeklySpend
+
+  async getMonthlyMetrics(
+    month: OverviewMonth
+  ): Promise<MonthlyOverviewMetrics> {
+    const data = await getJson<{
+      recharge_total_amount: string
+      ride_amount: string
+      order_count: number
+    }>('/data-dashboard/metrics', { month })
+    return {
+      rechargeAmount: Number(data.recharge_total_amount),
+      spendAmount: Number(data.ride_amount),
+      orderCount: data.order_count,
+    }
   },
-  async getCurrentMonthOrderComposition(): Promise<OrderComposition> {
-    // Mock only. The production endpoint should return the live current-month counts.
-    return { approved: 5934, pending: 348, violations: 68 }
+
+  async getDailyTrend(month: OverviewMonth): Promise<DailyTrend> {
+    const data = await getJson<{
+      month: string
+      items: { date: string; amount: string; order_count: number }[]
+    }>('/data-dashboard/daily-trend', { month })
+    const items: DailyTrendPoint[] = data.items.map((point) => ({
+      date: point.date,
+      amount: Number(point.amount),
+      orderCount: point.order_count,
+    }))
+    return { month: data.month, items }
+  },
+
+  async getOrderComposition(
+    month: OverviewMonth
+  ): Promise<OrderComposition> {
+    return getJson<OrderComposition>(
+      '/data-dashboard/order-composition',
+      { month }
+    )
   },
 }

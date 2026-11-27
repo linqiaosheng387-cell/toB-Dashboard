@@ -4,3 +4,4 @@ sqlalchemy==2.0.51
 pymysql==1.1.1
 pydantic==2.12.4
 pydantic-settings==2.12.0
+itsdangerous==2.2.0

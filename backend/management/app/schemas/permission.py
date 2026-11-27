@@ -16,7 +16,9 @@ class LoginRequest(BaseModel):
 class LoginGrant(BaseModel):
     """Effective permission set returned after a successful login."""
 
+    access_token: str
     account: str
+    company_id: int = 0
     company: str
     status: str
     resource_keys: list[str]

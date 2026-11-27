@@ -1,6 +1,6 @@
 /**
  * 前端权限资源字典（权威静态目录）。
- * 与后端 SQL/management_permission.sql 中的 47 个 permission_resources 一一对应。
+ * 与后端 SQL/management_permission.sql 中的 50 个 permission_resources 一一对应。
  * 资源 key 命名规范：{模块}.{类型}.{标识}
  */
 
@@ -22,7 +22,7 @@ export interface PermissionModule {
   fields: PermissionResource[];
 }
 
-/** 扁平资源定义：47 个权限点（4 模块 + 43 资源）。 */
+/** 扁平资源定义：50 个权限点（4 模块 + 46 资源）。 */
 export const ALL_RESOURCES: readonly PermissionResource[] = [
   // 数据总览
   { key: "overview.module", module: "overview", type: "module", name: "数据总览" },
@@ -63,6 +63,7 @@ export const ALL_RESOURCES: readonly PermissionResource[] = [
   { key: "orders.field.time", module: "orders", type: "field", name: "订单创建时间" },
   { key: "orders.field.start_city", module: "orders", type: "field", name: "起点城市" },
   { key: "orders.field.end_city", module: "orders", type: "field", name: "终点城市" },
+  { key: "orders.field.distance", module: "orders", type: "field", name: "行程公里数" },
   { key: "orders.field.approval", module: "orders", type: "field", name: "审批状态" },
   { key: "orders.field.compliance", module: "orders", type: "field", name: "合规状态" },
   { key: "orders.field.process", module: "orders", type: "field", name: "处理状态" },
@@ -72,9 +73,11 @@ export const ALL_RESOURCES: readonly PermissionResource[] = [
   { key: "recharge.metric.total_amount", module: "recharge", type: "metric", name: "充值总金额" },
   { key: "recharge.metric.queue_count", module: "recharge", type: "metric", name: "充值队列数" },
   { key: "recharge.metric.employee_count", module: "recharge", type: "metric", name: "被充值员工数" },
-  { key: "recharge.field.id", module: "recharge", type: "field", name: "被充值员工 ID" },
-  { key: "recharge.field.name", module: "recharge", type: "field", name: "员工姓名" },
+  { key: "recharge.field.recharge_id", module: "recharge", type: "field", name: "充值记录 ID" },
+  { key: "recharge.field.id", module: "recharge", type: "field", name: "用户 ID" },
+  { key: "recharge.field.phone", module: "recharge", type: "field", name: "用户手机号" },
   { key: "recharge.field.amount", module: "recharge", type: "field", name: "充值金额" },
+  { key: "recharge.field.wallet_after", module: "recharge", type: "field", name: "充值后钱包金额" },
   { key: "recharge.field.time", module: "recharge", type: "field", name: "充值时间" },
   { key: "recharge.field.status", module: "recharge", type: "field", name: "充值状态" },
   { key: "recharge.field.result", module: "recharge", type: "field", name: "处理结果" },
@@ -132,6 +135,7 @@ export const PERMISSION_KEYS = {
       time: "orders.field.time",
       startCity: "orders.field.start_city",
       endCity: "orders.field.end_city",
+      distance: "orders.field.distance",
       approval: "orders.field.approval",
       compliance: "orders.field.compliance",
       process: "orders.field.process",
@@ -145,9 +149,11 @@ export const PERMISSION_KEYS = {
       employeeCount: "recharge.metric.employee_count",
     },
     field: {
+      rechargeId: "recharge.field.recharge_id",
       id: "recharge.field.id",
-      name: "recharge.field.name",
+      phone: "recharge.field.phone",
       amount: "recharge.field.amount",
+      walletAfter: "recharge.field.wallet_after",
       time: "recharge.field.time",
       status: "recharge.field.status",
       result: "recharge.field.result",

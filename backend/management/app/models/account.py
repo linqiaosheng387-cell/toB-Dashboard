@@ -1,7 +1,7 @@
 """ORM model for login accounts."""
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, String, func
+from sqlalchemy import BigInteger, DateTime, Enum, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..core.database import Base
@@ -13,6 +13,7 @@ class Account(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     account: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    company_id: Mapped[int] = mapped_column(BigInteger, default=0, index=True)
     company: Mapped[str] = mapped_column(String(128))
     status: Mapped[str] = mapped_column(
         Enum("active", "blocked", name="account_status"), default="active"

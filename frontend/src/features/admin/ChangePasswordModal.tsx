@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { Form, Input, Modal, message } from 'antd'
+import { App as AntApp, Form, Input, Modal } from 'antd'
 
 import { ApiError, managementApi } from '../../services/managementApi'
 import { useI18n } from '../../i18n/LanguageContext'
@@ -26,6 +26,7 @@ export function ChangePasswordModal({
   onChanged,
 }: ChangePasswordModalProps) {
   const { t } = useI18n()
+  const { message } = AntApp.useApp()
   const [form] = Form.useForm<PasswordFormValues>()
   const [saving, setSaving] = useState(false)
 

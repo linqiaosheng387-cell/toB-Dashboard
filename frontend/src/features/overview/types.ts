@@ -1,5 +1,11 @@
 export type OverviewMonth = string
 
+/** One option in the admin company filter. */
+export type DashboardCompany = {
+  company_id: number
+  company_name: string
+}
+
 export type WeekSpend = {
   week: 1 | 2 | 3 | 4
   amount: number
@@ -9,9 +15,6 @@ export type MonthlyOverviewMetrics = {
   rechargeAmount: number
   spendAmount: number
   orderCount: number
-  rechargeChangePercent: number
-  spendChangePercent: number
-  orderChangePercent: number
 }
 
 export type OrderComposition = {
@@ -21,15 +24,32 @@ export type OrderComposition = {
 }
 
 export type OverviewSnapshot = {
-  balances: { available: number; company: number }
+  // undefined keeps the available-balance card on its "—" placeholder.
+  balances: { available: number | undefined; company: number | undefined }
   employeeCount: number
 }
 
+/** One calendar day's aggregated orders (only days with orders appear). */
+export type DailyTrendPoint = {
+  date: string
+  amount: number
+  orderCount: number
+}
+
+export type DailyTrend = {
+  month: string
+  items: DailyTrendPoint[]
+}
+
 export interface OverviewDataSource {
-  /** Stable headline values that do not change with the selected month. */
+  /** Admin-only company dropdown; tenants never call this. */
+  getCompanies(): Promise<DashboardCompany[]>
+  /** Fixed current-point cards; reloaded only when the company changes. */
   getSnapshot(): Promise<OverviewSnapshot>
+  /** Monthly cards for the selected month and company scope. */
   getMonthlyMetrics(month: OverviewMonth): Promise<MonthlyOverviewMetrics>
-  getWeeklySpend(month: OverviewMonth): Promise<WeekSpend[]>
-  /** Always describes the live calendar month, independent of the selected summary month. */
-  getCurrentMonthOrderComposition(): Promise<OrderComposition>
+  /** Daily points driving the spend and cumulative trend charts. */
+  getDailyTrend(month: OverviewMonth): Promise<DailyTrend>
+  /** Mutually exclusive audited order segments for the approval donut. */
+  getOrderComposition(month: OverviewMonth): Promise<OrderComposition>
 }

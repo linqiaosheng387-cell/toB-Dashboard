@@ -82,7 +82,7 @@ export function OrderTableToolbar({
             onChange={(value) => setDraft((current) => ({ ...current, [field.key]: value }))}
             options={[
               { value: '', label: t('orders.allOption') },
-              ...statusOptions[field.key].map((value) => ({ value, label: t(`status.${value}`) })),
+              ...statusOptions[field.key].map((value) => ({ value, label: t(`orderStatus.${value}`) })),
             ]}
           />
         </div>
@@ -90,7 +90,7 @@ export function OrderTableToolbar({
     </div>
     <Space className="toolbar-panel-actions">
       <Button onClick={resetFilters}>{t('common.reset')}</Button>
-      <Button type="primary" onClick={() => { onApplyFilters(draft); setFilterOpen(false) }}>{t('common.search')}</Button>
+      <Button type="primary" onClick={() => { onApplyFilters(draft); setFilterOpen(false) }}>{t('common.query')}</Button>
     </Space>
   </div>
 
