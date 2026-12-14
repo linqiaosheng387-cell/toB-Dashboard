@@ -22,7 +22,7 @@ export interface PermissionModule {
   fields: PermissionResource[];
 }
 
-/** 扁平资源定义：50 个权限点（4 模块 + 46 资源）。 */
+/** 扁平资源定义：56 个权限点（4 模块 + 52 资源）。 */
 export const ALL_RESOURCES: readonly PermissionResource[] = [
   // 数据总览
   { key: "overview.module", module: "overview", type: "module", name: "数据总览" },
@@ -60,13 +60,19 @@ export const ALL_RESOURCES: readonly PermissionResource[] = [
   { key: "orders.field.driver", module: "orders", type: "field", name: "司机 ID" },
   { key: "orders.field.phone", module: "orders", type: "field", name: "乘客电话" },
   { key: "orders.field.amount", module: "orders", type: "field", name: "订单金额" },
-  { key: "orders.field.time", module: "orders", type: "field", name: "订单创建时间" },
+  { key: "orders.field.time", module: "orders", type: "field", name: "下单时间" },
   { key: "orders.field.start_city", module: "orders", type: "field", name: "起点城市" },
   { key: "orders.field.end_city", module: "orders", type: "field", name: "终点城市" },
   { key: "orders.field.distance", module: "orders", type: "field", name: "行程公里数" },
   { key: "orders.field.approval", module: "orders", type: "field", name: "审批状态" },
   { key: "orders.field.compliance", module: "orders", type: "field", name: "合规状态" },
   { key: "orders.field.process", module: "orders", type: "field", name: "处理状态" },
+  { key: "orders.field.pay_time", module: "orders", type: "field", name: "支付时间" },
+  { key: "orders.field.start_address", module: "orders", type: "field", name: "起始详细地址" },
+  { key: "orders.field.end_address", module: "orders", type: "field", name: "终点详细地址" },
+  { key: "orders.field.car_type", module: "orders", type: "field", name: "车型" },
+  { key: "orders.field.car_brand", module: "orders", type: "field", name: "品牌名称" },
+  { key: "orders.field.car_number", module: "orders", type: "field", name: "车牌号" },
 
   // 充值明细
   { key: "recharge.module", module: "recharge", type: "module", name: "充值明细" },
@@ -139,6 +145,12 @@ export const PERMISSION_KEYS = {
       approval: "orders.field.approval",
       compliance: "orders.field.compliance",
       process: "orders.field.process",
+      payTime: "orders.field.pay_time",
+      startAddress: "orders.field.start_address",
+      endAddress: "orders.field.end_address",
+      carType: "orders.field.car_type",
+      carBrand: "orders.field.car_brand",
+      carNumber: "orders.field.car_number",
     },
   },
   recharge: {

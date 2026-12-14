@@ -5,12 +5,15 @@ snapshot. Tenant isolation is enforced here: a tenant is always pinned to its
 own company row, while the admin may read the all-companies aggregate (stored
 as company_id=0) or a single company.
 """
+from concurrent.futures import ThreadPoolExecutor
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from employee.services import scope_service
 from management.app.services.errors import ServiceError
 from data_dashboard.models import snapshot as models
+from data_dashboard.services import balance_service, metrics_service
 
 # Snapshot row used for the all-companies aggregate.
 ALL_COMPANY_ID = 0
@@ -40,26 +43,54 @@ def _require_row(row):
     return row
 
 
-def get_snapshot(db: Session, account: str, requested_company_id) -> dict:
-    """Fixed top cards (allocation balance + headcount) from the latest snapshot."""
-    company_id = resolve_row_company_id(db, account, requested_company_id)
-    latest = _latest_date(db, models.CompanySnapshot)
-    row = db.execute(
-        select(models.CompanySnapshot).where(
-            models.CompanySnapshot.snapshot_date == latest,
-            models.CompanySnapshot.company_id == company_id,
+def get_snapshot(
+    db: Session, gac_db: Session, account: str, requested_company_id
+) -> dict:
+    """Fixed top cards: live allocation balance + snapshot headcount.
+
+    The balance is read live from gac_pay on every request; the headcount is
+    still taken from the latest company snapshot because it changes only once
+    a day.
+    """
+    company_scope = scope_service.resolve_company_scope(db, account)
+    effective_scope = scope_service.resolve_effective_scope(
+        company_scope, requested_company_id
+    )
+    row_company_id = (
+        ALL_COMPANY_ID if effective_scope is None else effective_scope
+    )
+
+    # The two lookups hit different remote hosts. Run them concurrently so the
+    # gac balance latency overlaps the headcount query instead of adding to it;
+    # the newest snapshot row is read directly in one round trip.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        balance_future = pool.submit(
+            balance_service.get_available_balance, gac_db, effective_scope
         )
-    ).scalar_one_or_none()
+        row = db.execute(
+            select(models.CompanySnapshot)
+            .where(models.CompanySnapshot.company_id == row_company_id)
+            .order_by(models.CompanySnapshot.snapshot_date.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        available_balance = balance_future.result()
+
     _require_row(row)
     return {
         "company_id": requested_company_id,
-        "available_balance": row.available_balance,
+        "available_balance": available_balance,
         "employee_count": row.employee_count,
     }
 
 
 def get_metrics(db: Session, account: str, month: str, requested_company_id) -> dict:
-    """Three monthly cards for one company x month from the latest snapshot."""
+    """Three monthly cards (snapshot values) with like-for-like period-over-period.
+
+    The displayed totals come from the latest daily snapshot. The three
+    ``_mom`` percentages are computed on read over time-aligned windows (the
+    running month cut at today versus the previous month cut to the same number
+    of days), reusing the same real-time logic as the employee module.
+    """
     company_id = resolve_row_company_id(db, account, requested_company_id)
     latest = _latest_date(db, models.MonthlyMetricSnapshot)
     row = db.execute(
@@ -70,12 +101,18 @@ def get_metrics(db: Session, account: str, month: str, requested_company_id) -> 
         )
     ).scalar_one_or_none()
     _require_row(row)
+    comparison = metrics_service.aggregate_metrics(
+        db, account, month, requested_company_id
+    )
     return {
         "month": row.month,
         "company_id": requested_company_id,
         "recharge_total_amount": row.recharge_total_amount,
         "ride_amount": row.ride_amount,
         "order_count": row.order_count,
+        "recharge_total_amount_mom": comparison["recharge_total_amount_mom"],
+        "ride_amount_mom": comparison["ride_amount_mom"],
+        "order_count_mom": comparison["order_count_mom"],
     }
 
 

@@ -12,6 +12,7 @@ import type {
   OverviewSnapshot,
 } from './types'
 import { AnimatedNumber } from '../../animations'
+import { ArrowDownOutlined, ArrowUpOutlined } from '../../icons'
 import { usePermission } from '../admin/PermissionContext'
 import { PERMISSION_KEYS } from '../admin/permissionCatalog'
 import { useAuth } from '../auth/AuthContext'
@@ -118,12 +119,36 @@ function useFitText() {
   return ref
 }
 
-function MetricCard({ title, value, numeric, valueFormat, unit = '', accent = false }: { title: string; value?: string; numeric?: number; valueFormat?: (n: number) => string; unit?: string; accent?: boolean }) {
+/**
+ * Build the period-over-period props for a metric card.
+ * - undefined (data still loading): no foot row at all.
+ * - null (previous value is zero): show a "-" placeholder.
+ * - number: signed percentage with the matching trend direction.
+ */
+function momProps(mom: number | null | undefined): { change?: string; down?: boolean } {
+  if (mom === undefined) return {}
+  if (mom === null) return { change: '-' }
+  return { change: mom > 0 ? `+${mom}%` : `${mom}%`, down: mom < 0 }
+}
+
+function MetricCard({ title, value, numeric, valueFormat, unit = '', accent = false, change, down = false, realtime = false }: {
+  title: string; value?: string; numeric?: number; valueFormat?: (n: number) => string
+  unit?: string; accent?: boolean; change?: string; down?: boolean; realtime?: boolean
+}) {
+  const { t } = useI18n()
   const valueRef = useFitText()
   return <Card className={`kpi-card overview-metric-card${accent ? ' highlight' : ''}`}>
-    <div className="kpi-title"><Text>{title}</Text></div>
+    <div className="kpi-title">
+      <Text>{title}</Text>
+      {realtime && <Tag className="kpi-realtime-tag">{t('common.realtime')}</Tag>}
+    </div>
     <div className="kpi-value" ref={valueRef}>{numeric !== undefined ? <AnimatedNumber value={numeric} format={valueFormat} /> : value}<span>{unit}</span></div>
-    <div className="kpi-foot" />
+    {change !== undefined && (
+      <div className="kpi-foot">
+        <span className={down ? 'trend down' : 'trend'}>{down ? <ArrowDownOutlined /> : <ArrowUpOutlined />} {change}</span>
+        <Text type="secondary">{t('common.comparison')}</Text>
+      </div>
+    )}
   </Card>
 }
 
@@ -480,22 +505,22 @@ export function OverviewDashboard() {
     {(baseError || monthError) && <Alert className="overview-data-error" type="error" showIcon message={baseError ? t('overview.baseError') : t('overview.monthError')} />}
     <div className="overview-fixed-metrics">
       {can(PERMISSION_KEYS.overview.metric.availableBalance) && (
-        <MetricCard title={t('overview.availableBalance')} value="—" numeric={snapshot?.balances.available} valueFormat={money} accent />
+        <MetricCard title={t('overview.availableBalance')} value="—" numeric={snapshot?.balances.available} valueFormat={money} accent realtime />
       )}
       {can(PERMISSION_KEYS.overview.metric.employeeCount) && (
-        <MetricCard title={t('overview.employeeCount')} value="—" numeric={snapshot?.employeeCount} unit={language === 'zh' ? '人' : ''} />
+        <MetricCard title={t('overview.employeeCount')} value="—" numeric={snapshot?.employeeCount} unit={language === 'zh' ? '人' : ''} realtime />
       )}
     </div>
     <div className="overview-month-filter"><div><Text strong>{t('overview.monthlyCaption')}</Text><Text type="secondary">{t('overview.monthlyHint')}</Text></div><div className="overview-month-control"><Text type="secondary">{t('overview.filterMonth')}</Text><DatePicker picker="month" value={pickerValue} allowClear={false} disabledDate={(date: Dayjs) => date.isAfter(dayjs(), 'month')} onChange={(date) => { if (date) setSelectedMonth(date.format('YYYY-MM')) }} /></div></div>
     <div className="overview-monthly-metrics">
       {can(PERMISSION_KEYS.overview.metric.rechargeAmount) && (
-        <MetricCard title={t('overview.rechargeTotal', { month: selectedMonthLabel })} value="—" numeric={monthlyMetrics?.rechargeAmount} valueFormat={money} />
+        <MetricCard title={t('overview.rechargeTotal', { month: selectedMonthLabel })} value="—" numeric={monthlyMetrics?.rechargeAmount} valueFormat={money} {...momProps(monthlyMetrics?.rechargeAmountMom)} />
       )}
       {can(PERMISSION_KEYS.overview.metric.rideAmount) && (
-        <MetricCard title={t('overview.rideAmount', { month: selectedMonthLabel })} value="—" numeric={monthlyMetrics?.spendAmount} valueFormat={money} />
+        <MetricCard title={t('overview.rideAmount', { month: selectedMonthLabel })} value="—" numeric={monthlyMetrics?.spendAmount} valueFormat={money} {...momProps(monthlyMetrics?.spendAmountMom)} />
       )}
       {can(PERMISSION_KEYS.overview.metric.orderCount) && (
-        <MetricCard title={t('overview.orderCount', { month: selectedMonthLabel })} value="—" numeric={monthlyMetrics?.orderCount} unit={language === 'zh' ? '笔' : ''} />
+        <MetricCard title={t('overview.orderCount', { month: selectedMonthLabel })} value="—" numeric={monthlyMetrics?.orderCount} unit={language === 'zh' ? '笔' : ''} {...momProps(monthlyMetrics?.orderCountMom)} />
       )}
     </div>
     {can(PERMISSION_KEYS.overview.chart.weeklySpend) && (

@@ -24,14 +24,15 @@ class DashboardCompanyListOut(BaseModel):
 class DataDashboardSnapshotOut(BaseModel):
     """Current-point fixed cards, independent of the month filter.
 
-    Both values come from the latest daily snapshot: the corporate allocation
-    balance from the Lagride upstream and the headcount from the employee module.
+    The allocation balance is read live from gac_pay.company_balance on every
+    request; the headcount is taken from the latest daily snapshot (it changes
+    only once a day).
     """
 
     # Echo of the admin company filter; None means every company. The filter
     # is admin-only: a tenant's requested id is ignored on the backend.
     company_id: int | None
-    # Lagride amountToAllocate: corporate balance waiting to be allocated.
+    # gac_pay amount_to_allocate: corporate balance waiting to be allocated.
     available_balance: Decimal
     # Headcount at the current point, delegated to the employee module.
     employee_count: int
@@ -54,6 +55,11 @@ class DataDashboardMetricsOut(BaseModel):
     ride_amount: Decimal
     # Delegated to the order module's order count metric.
     order_count: int
+    # Percent change vs the time-aligned previous period (same elapsed days for
+    # the running month; None when the previous value is zero or missing).
+    recharge_total_amount_mom: Decimal | None = None
+    ride_amount_mom: Decimal | None = None
+    order_count_mom: Decimal | None = None
 
 
 class DailyTrendPointOut(BaseModel):

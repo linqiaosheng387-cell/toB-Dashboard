@@ -37,18 +37,20 @@ def daily_orders_full(
 ) -> list:
     """Per-day order aggregation over the whole window.
 
-    Rows: (stat_date, total_amount, order_count), only days with orders.
+    Rows: (stat_date, total_amount, order_count), only days with fare payments.
+    Time uses pay_time; amount flips the signed fare deductions to positive;
+    order count is distinct (split payments must not double-count).
     """
-    day = func.date(OrderRecord.create_time)
+    day = func.date(OrderRecord.pay_time)
     stmt = (
         select(
             day,
-            func.coalesce(func.sum(OrderRecord.total_amount), Decimal("0")),
-            func.count(),
+            func.coalesce(-func.sum(OrderRecord.amount), Decimal("0")),
+            func.count(func.distinct(OrderRecord.order_id)),
         )
         .where(
-            OrderRecord.create_time >= begin,
-            OrderRecord.create_time < end,
+            OrderRecord.pay_time >= begin,
+            OrderRecord.pay_time < end,
             *_scope_where(scope, OrderRecord.company_id),
         )
         .group_by(day)
@@ -90,7 +92,7 @@ def composition_full(
     violation_solved, count). The sync service applies the mutually exclusive
     classification in Python.
     """
-    day = func.date(OrderRecord.create_time)
+    day = func.date(OrderRecord.pay_time)
     stmt = (
         select(
             day,
@@ -98,11 +100,11 @@ def composition_full(
             OrderRecord.is_approved,
             OrderRecord.is_violation,
             OrderRecord.violation_solved,
-            func.count(),
+            func.count(func.distinct(OrderRecord.order_id)),
         )
         .where(
-            OrderRecord.create_time >= begin,
-            OrderRecord.create_time < end,
+            OrderRecord.pay_time >= begin,
+            OrderRecord.pay_time < end,
             *_scope_where(scope, OrderRecord.company_id),
         )
         .group_by(

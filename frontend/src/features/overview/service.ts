@@ -84,11 +84,21 @@ export const overviewDataSource: OverviewDataSource = {
       recharge_total_amount: string
       ride_amount: string
       order_count: number
+      recharge_total_amount_mom: string | null
+      ride_amount_mom: string | null
+      order_count_mom: number | null
     }>('/data-dashboard/metrics', { month })
     return {
       rechargeAmount: Number(data.recharge_total_amount),
       spendAmount: Number(data.ride_amount),
       orderCount: data.order_count,
+      rechargeAmountMom:
+        data.recharge_total_amount_mom === null
+          ? null
+          : Number(data.recharge_total_amount_mom),
+      spendAmountMom:
+        data.ride_amount_mom === null ? null : Number(data.ride_amount_mom),
+      orderCountMom: data.order_count_mom,
     }
   },
 

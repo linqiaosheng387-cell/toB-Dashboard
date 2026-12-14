@@ -68,6 +68,14 @@ journal = Table(
     schema="gac_pay",
 )
 
+company_balance = Table(
+    "company_balance",
+    gac_metadata,
+    Column("company_id", BigInteger, primary_key=True),
+    Column("amount_to_allocate", Numeric(20, 2), nullable=False),
+    schema="gac_pay",
+)
+
 # Management database (default schema of the MGMT engine on a different host).
 recharge_list = Table(
     "recharge_list",

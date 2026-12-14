@@ -14,7 +14,7 @@ Company isolation stays enforced inside every delegated service. The admin
 company filter is passed through as ``company_id``; tenant-requested ids are
 ignored inside those services.
 """
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -22,6 +22,7 @@ from management.app.services.errors import ServiceError
 from employee.services import (
     company_service as employee_company_service,
     metrics_service as employee_metrics_service,
+    mom_service as employee_mom_service,
     scope_service as employee_scope_service,
     time_windows as employee_time_windows,
 )
@@ -68,26 +69,34 @@ def get_snapshot(
     }
 
 
-def aggregate_metrics(
+def _inclusive_end(end: datetime) -> datetime:
+    """Turn a half-open upper bound into an inclusive end for detailed mode.
+
+    A whole-day boundary at 00:00 (e.g. the next month's first day) steps back
+    one day; a cut carrying a time component (the running month's ``now``)
+    keeps its own calendar day, so the current day is never dropped.
+    """
+    if (end.hour, end.minute, end.second, end.microsecond) == (0, 0, 0, 0):
+        return end - timedelta(days=1)
+    return end
+
+
+def _metrics_over_window(
     db: Session,
     account: str,
-    month: str | None,
+    begin: datetime,
+    end: datetime,
     company_id: int | None,
 ) -> dict:
-    """Compute the three monthly cards over one shared month/company scope."""
-    month_begin, month_end = employee_time_windows.month_window(month)
-    resolved_month = month_begin.strftime("%Y-%m")
-    # Detailed-mode end date is inclusive; the delegated services add one day
-    # to build the half-open [month_begin, month_end) window.
-    last_day = month_end - timedelta(days=1)
-
+    """Compute the three flow metrics over a half-open ``[begin, end)`` window."""
+    inclusive_end = _inclusive_end(end)
     order_metrics = order_query_service.compute_metrics(
         db,
         account,
         preset="all",
         mode="detailed",
-        start_date=month_begin,
-        end_date=last_day,
+        start_date=begin,
+        end_date=inclusive_end,
         approval="",
         compliance="",
         process="",
@@ -99,17 +108,57 @@ def aggregate_metrics(
         account,
         preset="today",
         mode="detailed",
-        start_date=month_begin,
-        end_date=last_day,
+        start_date=begin,
+        end_date=inclusive_end,
         status="all",
         keyword="",
         company_id=company_id,
     )
-
     return {
-        "month": resolved_month,
-        "company_id": company_id,
         "recharge_total_amount": recharge_metrics["total_amount"],
         "ride_amount": order_metrics["total_amount"],
         "order_count": order_metrics["order_count"],
+    }
+
+
+def aggregate_metrics(
+    db: Session,
+    account: str,
+    month: str | None,
+    company_id: int | None,
+) -> dict:
+    """Compute the three monthly cards with like-for-like period-over-period.
+
+    ``comparison_windows`` aligns both sides to the same elapsed length: the
+    running month is cut at today and the previous month is cut to the same
+    number of days; a finished month is compared against the whole previous
+    month. Each ``_mom`` value is the percent change versus that aligned
+    window, and is ``None`` when the previous value is zero.
+    """
+    (current_begin, current_end), (previous_begin, previous_end) = (
+        employee_time_windows.comparison_windows(month)
+    )
+    current = _metrics_over_window(
+        db, account, current_begin, current_end, company_id
+    )
+    previous = _metrics_over_window(
+        db, account, previous_begin, previous_end, company_id
+    )
+
+    return {
+        "month": current_begin.strftime("%Y-%m"),
+        "company_id": company_id,
+        "recharge_total_amount": current["recharge_total_amount"],
+        "ride_amount": current["ride_amount"],
+        "order_count": current["order_count"],
+        "recharge_total_amount_mom": employee_mom_service._mom_pct(
+            current["recharge_total_amount"],
+            previous["recharge_total_amount"],
+        ),
+        "ride_amount_mom": employee_mom_service._mom_pct(
+            current["ride_amount"], previous["ride_amount"]
+        ),
+        "order_count_mom": employee_mom_service._mom_pct(
+            current["order_count"], previous["order_count"]
+        ),
     }

@@ -1,4 +1,10 @@
-"""Read-side queries over the local synced table, with company isolation."""
+"""Read-side queries over the local synced table, with company isolation.
+
+The table grain is one ride-fare payment (journal_desc = '支付车费'); refunds
+and top-ups are never stored. Time filtering and the amount metric use the
+payment time (pay_time) and the signed negative journal amount, so monthly
+totals equal the fare deductions within that payment-time window.
+"""
 from datetime import datetime, timedelta
 from decimal import Decimal
 
@@ -96,10 +102,11 @@ def _apply_filters(
     """Apply every shared filter; list and metrics use the same base statement."""
     if effective_scope is not None:
         stmt = stmt.where(OrderRecord.company_id == effective_scope)
+    # Time filtering uses the payment time.
     if start is not None:
-        stmt = stmt.where(OrderRecord.create_time >= start)
+        stmt = stmt.where(OrderRecord.pay_time >= start)
     if end is not None:
-        stmt = stmt.where(OrderRecord.create_time < end)
+        stmt = stmt.where(OrderRecord.pay_time < end)
 
     approval_value = status_service.approval_filter_value(approval)
     if approval_value is not None:
@@ -192,12 +199,13 @@ def list_records(
         process,
         keyword,
     )
+    # Total is the number of fare-payment rows displayed.
     total = db.execute(
         select(func.count()).select_from(base.subquery())
     ).scalar_one()
 
     rows = db.execute(
-        base.order_by(OrderRecord.create_time.desc(), OrderRecord.id.desc())
+        base.order_by(OrderRecord.pay_time.desc(), OrderRecord.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).scalars().all()
@@ -224,7 +232,7 @@ def compute_metrics(
     keyword: str,
     company_id: int | None,
 ) -> dict:
-    """Return order count and total amount over the exact filtered scope."""
+    """Return distinct order count and total fare deductions over the scope."""
     company_scope = resolve_company_scope(db, account)
     effective_scope = resolve_effective_scope(company_scope, company_id)
     start, end = resolve_time_window(preset, mode, start_date, end_date)
@@ -241,8 +249,9 @@ def compute_metrics(
     sub = base.subquery()
     row = db.execute(
         select(
-            func.count(),
-            func.coalesce(func.sum(sub.c.total_amount), Decimal("0")),
+            func.count(func.distinct(sub.c.order_id)),
+            # Fare payments are negative; negate the sum -> total fare amount.
+            func.coalesce(-func.sum(sub.c.amount), Decimal("0")),
         )
     ).one()
     return {"order_count": row[0], "total_amount": row[1]}
@@ -281,7 +290,7 @@ def list_status_options(db: Session, account: str) -> dict:
                 status_service.process_code(1, is_violation, solved)
             )
         else:
-            # Unmatched orders only contribute the dash, on the process group.
+            # Unmatched entries only contribute the dash, on the process group.
             process_codes.add(status_service.DASH_CODE)
 
     return {
@@ -300,20 +309,31 @@ def get_last_sync_time(db: Session, account: str) -> datetime | None:
     return db.execute(stmt).scalar_one_or_none()
 
 
+def _display_amount(row: OrderRecord) -> Decimal:
+    """Positive magnitude for display; fare payments are stored negative."""
+    return -row.amount
+
+
 def _to_row_dict(row: OrderRecord) -> dict:
-    """Convert an ORM row to a response dict with derived status codes."""
+    """Convert an ORM fare payment to a response dict with derived status."""
     return {
-        # order_id is a 19-digit bigint; emit it as a string so the browser
-        # keeps every digit instead of rounding it as a JavaScript number.
+        # order_id is a 19-digit bigint; emit as a string to keep every digit.
         "order_id": str(row.order_id),
+        "journal_id": str(row.journal_id),
         "user_id": row.user_id,
         "driver_id": row.driver_id,
         "phone": row.phone,
         "start_city": row.start_city,
         "end_city": row.end_city,
-        "total_amount": row.total_amount,
+        "start_address": row.start_address,
+        "end_address": row.end_address,
+        "car_type_name": row.car_type_name,
+        "car_number": row.car_number,
+        "car_model": row.car_model,
+        "amount": _display_amount(row),
         "distance": row.distance,
-        "create_time": row.create_time,
+        "order_create_time": row.order_create_time,
+        "pay_time": row.pay_time,
         "approval_status": status_service.approval_code(
             row.audit_matched, row.is_approved
         ),

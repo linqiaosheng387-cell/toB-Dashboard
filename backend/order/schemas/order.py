@@ -1,4 +1,10 @@
-"""Request/response schemas for the order module."""
+"""Request/response schemas for the order module.
+
+The grain is one ride-fare payment (journal_desc = '支付车费'). order_id is a
+19-digit bigint beyond JavaScript's safe integer range, so it is serialized as
+a string to keep every digit. The amount is a positive display magnitude; the
+signed negative value stays backend-only. Refunds and top-ups are not stored.
+"""
 from datetime import datetime
 from decimal import Decimal
 
@@ -6,27 +12,31 @@ from pydantic import BaseModel
 
 
 class OrderRecordOut(BaseModel):
-    """One enterprise order row with derived, i18n-ready status codes.
+    """One fare payment tied to an enterprise order, with derived status codes.
 
-    The department id (dept_id) and the internal company_id are deliberately
-    excluded: company isolation is enforced on the backend and the department
-    is not displayed yet.
-
-    order_id is a 19-digit bigint beyond JavaScript's safe integer range, so
-    it is serialized as a string to keep every digit (a JSON number would be
-    rounded by the browser).
+    The department id (dept_id) and internal company_id are excluded: company
+    isolation is enforced on the backend and the department is not displayed.
     """
 
     order_id: str
+    # Journal id, used by the frontend as a stable row key (not displayed).
+    journal_id: str
     user_id: int
     driver_id: int | None
     phone: str
     start_city: str
     end_city: str
-    total_amount: Decimal
+    start_address: str
+    end_address: str
+    car_type_name: str
+    car_number: str
+    car_model: str
+    # Positive display magnitude (the signed journal value is backend-only).
+    amount: Decimal
     distance: Decimal
-    create_time: datetime
-    # Derived codes. Unmatched (not yet audited) orders return not_applicable
+    order_create_time: datetime
+    pay_time: datetime
+    # Derived codes. Unmatched (not yet audited) entries return not_applicable
     # for all three, which the page renders as a dash.
     approval_status: str
     compliance_status: str
@@ -34,7 +44,7 @@ class OrderRecordOut(BaseModel):
 
 
 class OrderListOut(BaseModel):
-    """Paginated order rows plus the total matching count."""
+    """Paginated fare-payment rows plus the total matching row count."""
 
     items: list[OrderRecordOut]
     total: int
@@ -43,7 +53,7 @@ class OrderListOut(BaseModel):
 
 
 class OrderMetricsOut(BaseModel):
-    """Metric cards computed over the same filtered scope as the detail table."""
+    """Distinct order count and total fare deductions over the scope."""
 
     order_count: int
     total_amount: Decimal

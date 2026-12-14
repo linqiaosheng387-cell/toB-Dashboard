@@ -12,6 +12,9 @@ from order.services.sync_service import sync_order_records
 from recharge.services.sync_service import sync_recharge_records
 from data_dashboard.services.sync_service import sync_dashboard_snapshot
 
+from sqlalchemy import text
+from employee.core.gac_database import GacSessionLocal
+
 from .api.router import api_router
 from .core.config import (
     get_dashboard_settings,
@@ -19,6 +22,7 @@ from .core.config import (
     get_recharge_settings,
     get_settings,
 )
+from .core.database import SessionLocal
 from .services.errors import ServiceError
 
 
@@ -81,6 +85,37 @@ async def _daily_dashboard_loop() -> None:
 
 
 
+# Keep pooled connections warm on every remote database: a fresh physical
+# connect costs ~3.3s, but a query on a reused connection is only ~0.2-0.4s.
+# Pinging both engines at startup pre-warms them, and the cadence stays well
+# below each engine's pool_recycle and the remote wait_timeout.
+DB_KEEPALIVE_SECONDS = 300
+
+
+def _db_ping() -> None:
+    """Open (first time) or refresh one pooled connection on each database."""
+    mgmt_db = SessionLocal()
+    gac_db = GacSessionLocal()
+    try:
+        mgmt_db.execute(text("SELECT 1"))
+        gac_db.execute(text("SELECT 1"))
+    finally:
+        mgmt_db.close()
+        gac_db.close()
+
+
+async def _db_keepalive_loop() -> None:
+    """Pre-open connections at startup, then ping both engines on a fixed cadence."""
+    while True:
+        try:
+            await asyncio.to_thread(_db_ping)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # a failed ping retries on the next tick
+            _log(f"数据库保活失败（下次自动重试）：{exc}")
+        await asyncio.sleep(DB_KEEPALIVE_SECONDS)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(app: FastAPI):
     recharge_interval = get_recharge_settings().recharge_sync_interval_seconds
@@ -88,6 +123,7 @@ async def lifespan(app: FastAPI):
     _log(f"启动充值后台同步任务，间隔 {recharge_interval} 秒")
     _log(f"启动订单后台同步任务，间隔 {order_interval} 秒")
     _log("启动数据总览每日同步任务（启动即跑，之后每日定点）")
+    _log(f"启动数据库连接预热与保活任务，间隔 {DB_KEEPALIVE_SECONDS} 秒")
     tasks = [
         asyncio.create_task(
             _sync_loop(recharge_interval, sync_recharge_records, "充值")
@@ -96,6 +132,7 @@ async def lifespan(app: FastAPI):
             _sync_loop(order_interval, sync_order_records, "订单")
         ),
         asyncio.create_task(_daily_dashboard_loop()),
+        asyncio.create_task(_db_keepalive_loop()),
     ]
     try:
         yield

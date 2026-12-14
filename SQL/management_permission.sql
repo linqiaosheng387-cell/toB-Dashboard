@@ -91,7 +91,7 @@ CREATE TABLE tob_account_permission_items (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 -- =====================================================================
--- 初始化数据：权限资源字典（4 个模块 + 46 个资源 = 50 个权限点）
+-- 初始化数据：权限资源字典（4 个模块 + 52 个资源 = 56 个权限点）
 -- =====================================================================
 
 -- 数据总览 overview（模块 + 5 指标块 + 3 可视化）
@@ -123,7 +123,7 @@ INSERT INTO tob_permission_resources (resource_key, module_key, resource_type, r
 ('employees.field.income',                'employees', 'field',  '本月被充值金额',12),
 ('employees.field.actions',               'employees', 'field',  '操作',          13);
 
--- 订单明细 orders（模块 + 2 指标块 + 13 数据字段）
+-- 订单明细 orders（模块 + 2 指标块 + 18 数据字段）
 INSERT INTO tob_permission_resources (resource_key, module_key, resource_type, resource_name, sort_order) VALUES
 ('orders.module',                         'orders', 'module', '订单明细',      0),
 ('orders.metric.order_count',             'orders', 'metric', '订单数',        1),
@@ -133,13 +133,19 @@ INSERT INTO tob_permission_resources (resource_key, module_key, resource_type, r
 ('orders.field.driver',                   'orders', 'field',  '司机 ID',       5),
 ('orders.field.phone',                    'orders', 'field',  '乘客电话',      6),
 ('orders.field.amount',                   'orders', 'field',  '订单金额',      7),
-('orders.field.time',                     'orders', 'field',  '订单创建时间',  8),
+('orders.field.time',                     'orders', 'field',  '下单时间',      8),
 ('orders.field.start_city',               'orders', 'field',  '起点城市',      9),
 ('orders.field.end_city',                 'orders', 'field',  '终点城市',     10),
 ('orders.field.distance',                 'orders', 'field',  '行程公里数',   11),
 ('orders.field.approval',                 'orders', 'field',  '审批状态',     12),
 ('orders.field.compliance',               'orders', 'field',  '合规状态',     13),
-('orders.field.process',                  'orders', 'field',  '处理状态',     14);
+('orders.field.process',                  'orders', 'field',  '处理状态',     14),
+('orders.field.pay_time',                 'orders', 'field',  '支付时间',     15),
+('orders.field.start_address',            'orders', 'field',  '起始详细地址', 16),
+('orders.field.end_address',              'orders', 'field',  '终点详细地址', 17),
+('orders.field.car_type',                 'orders', 'field',  '车型',         18),
+('orders.field.car_brand',                'orders', 'field',  '品牌名称',     19),
+('orders.field.car_number',               'orders', 'field',  '车牌号',       20);
 
 -- 充值明细 recharge（模块 + 3 指标块 + 8 数据字段；数据源为 gac_pay.pay_sub_account_journal）
 INSERT INTO tob_permission_resources (resource_key, module_key, resource_type, resource_name, sort_order) VALUES
@@ -185,7 +191,7 @@ WHERE module_key IN ('overview', 'recharge');
 
 -- =====================================================================
 -- 初始化数据：账号权限
--- admin -> 全量（全部 50 个权限点）
+-- admin -> 全量（全部 56 个权限点）
 -- =====================================================================
 INSERT INTO tob_account_permission_items (account_id, resource_key, enabled)
 SELECT a.id, r.resource_key, 1
@@ -223,39 +229,65 @@ CREATE TABLE tob_recharge_records (
   COMMENT='充值明细本地同步表（加工自 gac_pay.pay_sub_account_journal）';
 
 -- =====================================================================
--- 订单明细本地表：gac_order.order_info + 审批表 corporate_daily_audit_0610
+-- 订单明细本地表：gac_pay.pay_sub_account_journal（主表，驱动粒度）
+--                 + gac_order.order_info（按 order_id 分批索引回查显示字段）
+--                 + 审批表 corporate_daily_audit_0610
 --   由单应用 lifespan 每小时同步一次（启动时立即同步一次）
---   仅取 order_info.status=9、user_company_id>0、create_time>=2026-05-01 的企业订单
+--   粒度=一笔“支付车费”流水：journal_id 唯一、order_id 非唯一（分次扣款）
+--   仅取 sub_account_type=7 且 journal_desc='支付车费' 的打车扣款；退款、充值等不进本表
+--   order_info 不做 status 过滤（等待费等所有状态都纳入），pay_time>=2026-01-01（全年）
+--   公司归属由 tob_wallet_registry 按支付钱包 sub_account_id 冻结下发，不看 order_info 快照
 --   审批三标志来自同库 corporate_daily_audit_0610，按 order_id 关联，无审计行默认 0
---   order_id 对应 gac_order.order_info.order_id，用于幂等 upsert
 --   dept_id 暂存 user_company_dept_id，当前不下发前端
 -- =====================================================================
 DROP TABLE IF EXISTS tob_order_records;
 CREATE TABLE tob_order_records (
   id               BIGINT        NOT NULL PRIMARY KEY AUTO_INCREMENT,
-  order_id         BIGINT        NOT NULL COMMENT '对应 gac_order.order_info.order_id，幂等同步用',
-  company_id       VARCHAR(32)   NOT NULL COMMENT '公司 ID（order_info.user_company_id）',
+  journal_id       BIGINT        NOT NULL COMMENT '对应 pay_sub_account_journal.id，幂等同步用',
+  order_id         BIGINT        NOT NULL COMMENT '对应 gac_order.order_info.order_id（非唯一）',
+  company_id       VARCHAR(32)   NOT NULL COMMENT '公司 ID（由钱包注册表按支付钱包冻结下发，不再取 order_info.user_company_id）',
   dept_id          BIGINT        NOT NULL DEFAULT 0 COMMENT '部门 ID（user_company_dept_id，暂存不下发）',
   user_id          BIGINT        NOT NULL COMMENT '用户 ID（order_info.user_id）',
   driver_id        INT           DEFAULT NULL COMMENT '司机 ID（order_info.driver_id）',
   phone            VARCHAR(20)   NOT NULL DEFAULT '' COMMENT '乘客电话（order_info.user_phone）',
   start_city       VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '起点城市编码',
   end_city         VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '终点城市编码',
-  total_amount     DECIMAL(8,2)  NOT NULL DEFAULT 0.00 COMMENT '订单金额（charge_total_amount）',
+  start_address    VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '起始详细地址（order_info.start_address）',
+  end_address      VARCHAR(255)  NOT NULL DEFAULT '' COMMENT '终点详细地址（order_info.end_address）',
+  car_type_name    VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '车型（order_info.car_type_name）',
+  car_number       VARCHAR(32)   NOT NULL DEFAULT '' COMMENT '车牌号（order_info.car_number）',
+  car_model        VARCHAR(64)   NOT NULL DEFAULT '' COMMENT '品牌名称（按约定取 order_info.car_model）',
+  amount           DECIMAL(20,2) NOT NULL DEFAULT 0.00 COMMENT '带符号打车扣款（负或0，展示取正）',
   distance         DECIMAL(8,2)  NOT NULL DEFAULT 0.00 COMMENT '行驶公里数（charge_distance，km）',
   audit_matched    TINYINT       NOT NULL DEFAULT 0 COMMENT '是否命中审批表：0-未命中（未审批，三态显示横杠），1-已命中',
   is_approved      TINYINT       NOT NULL DEFAULT 0 COMMENT '审批标志：0-未审批，1-已审批',
   is_violation     TINYINT       NOT NULL DEFAULT 0 COMMENT '合规标志：0-正常，1-违规',
   violation_solved TINYINT       NOT NULL DEFAULT 0 COMMENT '处理标志：0-未处理，1-已处理',
-  create_time      DATETIME      DEFAULT NULL COMMENT '订单创建时间（order_info.create_time）',
+  order_create_time DATETIME     DEFAULT NULL COMMENT '下单时间（order_info.create_time）',
+  pay_time         DATETIME      DEFAULT NULL COMMENT '支付时间（pay_sub_account_journal.create_time）',
   synced_at        DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '同步时间',
-  UNIQUE KEY uk_order_id (order_id),
+  UNIQUE KEY uk_journal_id (journal_id),
   INDEX idx_order_company (company_id),
   INDEX idx_order_user (user_id),
+  INDEX idx_order_order (order_id),
   INDEX idx_order_matched (audit_matched),
   INDEX idx_order_approved (is_approved),
   INDEX idx_order_violation (is_violation),
   INDEX idx_order_solved (violation_solved),
-  INDEX idx_order_create (create_time)
+  INDEX idx_order_pay_time (pay_time),
+  INDEX idx_order_order_time (order_create_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
-  COMMENT='订单明细本地同步表（加工自 gac_order.order_info 与 corporate_daily_audit_0610）';
+  COMMENT='订单明细本地同步表（加工自 order_info、pay_sub_account_journal 与 corporate_daily_audit_0610）';
+
+-- 企业钱包 -> 公司冻结注册表：只增不改。员工换公司时源系统会生成新的 sub_account_id，
+-- 旧钱包的归属永久保留，保证历史账单不被串到新公司。
+CREATE TABLE IF NOT EXISTS tob_wallet_registry (
+  id               BIGINT        NOT NULL PRIMARY KEY AUTO_INCREMENT,
+  sub_account_id   BIGINT        NOT NULL COMMENT '企业支付子账户（pay_sub_account_journal.sub_account_id）',
+  company_id       VARCHAR(32)   NOT NULL COMMENT '冻结归属公司 ID',
+  source           VARCHAR(20)   NOT NULL COMMENT '归属来源：dominant-钱包内主导公司，current-当前 user_company 兜底',
+  first_seen_at    DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '首次注册时间',
+  UNIQUE KEY uk_wallet_sub_account (sub_account_id),
+  INDEX idx_wallet_company (company_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  COMMENT='企业钱包到公司的冻结归属注册表（只增不改）';

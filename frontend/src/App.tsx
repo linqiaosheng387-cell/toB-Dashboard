@@ -346,10 +346,10 @@ function EmployeePage({ status, setStatus, onExport, accountKey }: { status: Sta
     {status === 'forbidden' || status === 'error' ? <EmptyPanel status={status} /> : <>
       <div className="kpi-grid two employee-total-metrics">
         {can(PERMISSION_KEYS.employees.metric.total) && (
-          <Kpi title={t('employees.total')} numeric={metrics?.employee_count ?? 0} unit={personUnit} showRealtime={false} showComparison={false} />
+          <Kpi title={t('employees.total')} numeric={metrics?.employee_count ?? 0} unit={personUnit} showComparison={false} />
         )}
         {can(PERMISSION_KEYS.employees.metric.walletTotal) && (
-          <Kpi title={t('employees.walletTotal')} numeric={metrics ? Number(metrics.wallet_total) : 0} valueFormat={money} showRealtime={false} showComparison={false} />
+          <Kpi title={t('employees.walletTotal')} numeric={metrics ? Number(metrics.wallet_total) : 0} valueFormat={money} showComparison={false} />
         )}
       </div>
       <Card className="filter-card employee-filter-card">
@@ -953,18 +953,28 @@ function OrderPage({ status, setStatus, onExport, accountKey }: { status: Status
       ? <Text type="secondary">—</Text>
       : <StatusTag code={code} labelKey={`orderStatus.${code}`} />
 
+  const renderText = (value: string | null) => value || <Text type="secondary">—</Text>
   const baseCols: ColumnsType<OrderRecord> = [
     { key: 'id', title: t('orders.colId'), dataIndex: 'order_id', width: 200 },
     { key: 'employee', title: t('orders.colEmployee'), dataIndex: 'user_id', width: 120 },
     { key: 'driver', title: t('orders.colDriver'), dataIndex: 'driver_id', width: 110,
       render: (value: number | null) => value ?? '-' },
     { key: 'phone', title: t('orders.colPhone'), dataIndex: 'phone', width: 140 },
-    { key: 'amount', title: t('orders.colAmount'), dataIndex: 'total_amount', align: 'right',
+    { key: 'amount', title: t('orders.colAmount'), dataIndex: 'amount', align: 'right',
       render: (value: string) => money(Number(value)) },
-    { key: 'time', title: t('orders.colTime'), dataIndex: 'create_time', width: 150,
+    { key: 'payTime', title: t('orders.colPayTime'), dataIndex: 'pay_time', width: 150,
+      render: (value: string) => dayjs(value).format('YYYY-MM-DD HH:mm') },
+    { key: 'orderTime', title: t('orders.colOrderTime'), dataIndex: 'order_create_time', width: 150,
       render: (value: string) => dayjs(value).format('YYYY-MM-DD HH:mm') },
     { key: 'startCity', title: t('orders.colStartCity'), dataIndex: 'start_city', render: renderCity },
     { key: 'endCity', title: t('orders.colEndCity'), dataIndex: 'end_city', render: renderCity },
+    { key: 'startAddress', title: t('orders.colStartAddress'), dataIndex: 'start_address', width: 240,
+      render: renderText },
+    { key: 'endAddress', title: t('orders.colEndAddress'), dataIndex: 'end_address', width: 240,
+      render: renderText },
+    { key: 'carType', title: t('orders.colCarType'), dataIndex: 'car_type_name', render: renderText },
+    { key: 'carBrand', title: t('orders.colCarBrand'), dataIndex: 'car_model', render: renderText },
+    { key: 'carNumber', title: t('orders.colCarNumber'), dataIndex: 'car_number', render: renderText },
     { key: 'distance', title: t('orders.colDistance'), dataIndex: 'distance', align: 'right', width: 120,
       render: (value: string) => `${value} km` },
     { key: 'approval', title: t('orders.colApproval'), dataIndex: 'approval_status', render: renderOrderStatus },
@@ -977,9 +987,15 @@ function OrderPage({ status, setStatus, onExport, accountKey }: { status: Status
     driver: PERMISSION_KEYS.orders.field.driver,
     phone: PERMISSION_KEYS.orders.field.phone,
     amount: PERMISSION_KEYS.orders.field.amount,
-    time: PERMISSION_KEYS.orders.field.time,
+    payTime: PERMISSION_KEYS.orders.field.payTime,
+    orderTime: PERMISSION_KEYS.orders.field.time,
     startCity: PERMISSION_KEYS.orders.field.startCity,
     endCity: PERMISSION_KEYS.orders.field.endCity,
+    startAddress: PERMISSION_KEYS.orders.field.startAddress,
+    endAddress: PERMISSION_KEYS.orders.field.endAddress,
+    carType: PERMISSION_KEYS.orders.field.carType,
+    carBrand: PERMISSION_KEYS.orders.field.carBrand,
+    carNumber: PERMISSION_KEYS.orders.field.carNumber,
     distance: PERMISSION_KEYS.orders.field.distance,
     approval: PERMISSION_KEYS.orders.field.approval,
     compliance: PERMISSION_KEYS.orders.field.compliance,
@@ -1028,7 +1044,7 @@ function OrderPage({ status, setStatus, onExport, accountKey }: { status: Status
           onApplyFilters={setStatusFilters}
         />
         <Section title={t('orders.mainTable')} meta={t('orders.filteredCount', { count: total })}>
-          <Table className="data-table" scroll={{ x: 1520 }} rowKey={(record) => record.order_id} columns={cols} dataSource={items} loading={pageLoading} pagination={{ current: page, pageSize: 10, total, size: 'small', showTotal: (count) => t('common.totalItems', { total: count }), onChange: (nextPage) => { setPage(nextPage); loadPage(nextPage) } }} locale={{ emptyText: <Empty description={t('common.noMatch')} /> }} />
+          <Table className="data-table" scroll={{ x: 2200 }} rowKey={(record) => record.journal_id} columns={cols} dataSource={items} loading={pageLoading} pagination={{ current: page, pageSize: 10, total, size: 'small', showTotal: (count) => t('common.totalItems', { total: count }), onChange: (nextPage) => { setPage(nextPage); loadPage(nextPage) } }} locale={{ emptyText: <Empty description={t('common.noMatch')} /> }} />
         </Section>
       </>}
     </>}
@@ -1448,22 +1464,6 @@ function AppShell({ account, page, setPage, role, status, setStatus, refreshTick
   const moduleKey = MODULE_PERMISSION_BY_PAGE[page]
   const pageAllowed = page === 'admin' ? role === 'admin' : moduleKey === undefined || can(moduleKey)
 
-  // 顶栏“数据更新于”改为读取真实的最近同步时间，不再写死
-  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null)
-  useEffect(() => {
-    const syncToken = grant?.access_token
-    if (!syncToken) return
-    let active = true
-    const fetchSyncStatus = () =>
-      managementApi.getRechargeSyncStatus(syncToken)
-        .then((result) => { if (active) setLastSyncedAt(result.last_synced_at) })
-        .catch(() => {})
-    fetchSyncStatus()
-    const timer = setInterval(fetchSyncStatus, 60000)
-    return () => { active = false; clearInterval(timer) }
-  }, [grant?.access_token])
-  const syncTimeText = lastSyncedAt ? dayjs(lastSyncedAt).format('YYYY-MM-DD HH:mm') : '—'
-
   useEffect(() => {
     if (loaded && !pageAllowed) {
       setPage('overview')
@@ -1473,7 +1473,7 @@ function AppShell({ account, page, setPage, role, status, setStatus, refreshTick
 
   const pageContent = page === 'overview' ? <OverviewDashboard /> : page === 'employees' ? <EmployeePage status={status} setStatus={setStatus} onExport={onExport} accountKey={account} /> : page === 'orders' ? <OrderPage status={status} setStatus={setStatus} onExport={onExport} accountKey={account} /> : page === 'recharge' ? <RechargePage status={status} setStatus={setStatus} onExport={onExport} accountKey={account} /> : <AdminPage account={account} role={role} refreshTick={refreshTick} onNewAccount={onNewAccount} onEditAccount={onEditAccount} onPasswordChanged={onPasswordChanged} />
   const content = pageAllowed ? pageContent : <NoAccessPanel />
-  return <Layout className="dashboard-layout"><Sider width={280} className="side-nav"><div className="brand"><img src={lagrideLogo} alt="Lagride" className="brand-logo" /></div><div className="nav-caption">{t('nav.workspace')}</div><NavMenu page={page} role={role} onSelect={(key) => { setPage(key); setStatus('ready') }} /><div className="side-account"><Avatar style={{ background: '#dce9fb', color: '#2563eb' }}>{avatarChar}</Avatar><div><strong>{account}</strong><small>{role === 'admin' ? t('nav.roleAdmin') : t('nav.roleTenant')}</small></div><Tooltip title="退出登录"><Button type="text" icon={<LogoutOutlined />} onClick={onLogout} /></Tooltip></div></Sider><Layout><Header className="topbar"><Button type="text" className="company-name">{role === 'admin' ? 'Lagride' : (grant?.company ?? '')}</Button><div className="topbar-spacer" /><Space><Badge status="success" text={<span className="updated">{t('common.updatedAt', { time: syncTimeText })}</span>} /><Tag>{t('common.realtime')}</Tag><Tooltip title={t('common.switchLang')}><Button className="lang-button" onClick={toggleLanguage}><GlobalOutlined /><span>{t('common.langCode')}</span></Button></Tooltip><Dropdown menu={{ items: [{ key: 'logout', label: t('common.logout'), icon: <LogoutOutlined />, onClick: onLogout }] }}><Button className="user-button"><Avatar size={22} style={{ background: '#5682ab' }}>{avatarChar}</Avatar>{account}<DownOutlined /></Button></Dropdown></Space></Header><Content className="page-content" key={page}>{content}</Content></Layout></Layout>
+  return <Layout className="dashboard-layout"><Sider width={280} className="side-nav"><div className="brand"><img src={lagrideLogo} alt="Lagride" className="brand-logo" /></div><div className="nav-caption">{t('nav.workspace')}</div><NavMenu page={page} role={role} onSelect={(key) => { setPage(key); setStatus('ready') }} /><div className="side-account"><Avatar style={{ background: '#dce9fb', color: '#2563eb' }}>{avatarChar}</Avatar><div><strong>{account}</strong><small>{role === 'admin' ? t('nav.roleAdmin') : t('nav.roleTenant')}</small></div><Tooltip title="退出登录"><Button type="text" icon={<LogoutOutlined />} onClick={onLogout} /></Tooltip></div></Sider><Layout><Header className="topbar"><Button type="text" className="company-name">{role === 'admin' ? 'Lagride' : (grant?.company ?? '')}</Button><div className="topbar-spacer" /><Space><Tag>{t('common.realtime')}</Tag><Tooltip title={t('common.switchLang')}><Button className="lang-button" onClick={toggleLanguage}><GlobalOutlined /><span>{t('common.langCode')}</span></Button></Tooltip><Dropdown menu={{ items: [{ key: 'logout', label: t('common.logout'), icon: <LogoutOutlined />, onClick: onLogout }] }}><Button className="user-button"><Avatar size={22} style={{ background: '#5682ab' }}>{avatarChar}</Avatar>{account}<DownOutlined /></Button></Dropdown></Space></Header><Content className="page-content" key={page}>{content}</Content></Layout></Layout>
 }
 
 function App() {

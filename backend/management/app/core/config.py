@@ -92,8 +92,8 @@ class OrderSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
 
-    # Only orders created in/after May 2026 are synced; earlier rows are excluded.
-    order_cutoff: str = "2026-05-01 00:00:00"
+    # Only fare payments in/after January 2026 are synced; earlier rows excluded.
+    order_cutoff: str = "2026-01-01 00:00:00"
     # The order list scans both sources once an hour.
     order_sync_interval_seconds: int = 60 * 60  # 1 hour
 

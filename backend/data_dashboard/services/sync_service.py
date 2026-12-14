@@ -1,29 +1,33 @@
 """Daily data-dashboard snapshot build.
 
-The whole dashboard (allocation balance, monthly cards, three visualizations)
-is refreshed once a day. This routine:
+The monthly cards and the three visualizations are refreshed once a day.
+This routine:
 
 1. ensures the four snapshot tables exist;
-2. logs in to Lagride and calls the company-info list exactly once;
+2. reads company balances and names straight from the read-only gac instance
+   (gac_pay.company_balance and gac_user.company_info), with no external login;
 3. for every scope (all companies + each company), runs a few whole-history
    aggregations on the local synced order/recharge tables and groups the per-day
    rows into months in Python;
 4. idempotently upserts the snapshot keyed by snapshot_date.
 
-Re-running on the same day only refreshes rows; the read side always serves
-the latest snapshot.
+The stored balance is a daily record only. The read-side top card does not rely
+on it: it queries gac_pay.company_balance live on every request, so the displayed
+allocation balance is always current. Re-running on the same day only refreshes
+rows; the read side serves the latest snapshot for the remaining values.
 """
 from datetime import datetime
 from decimal import Decimal
 
+from sqlalchemy import select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 
 from employee.core.gac_database import GacSessionLocal
+from employee.models.gac_tables import company_balance, company_info
 from employee.services import time_windows
 from management.app.core.config import get_dashboard_settings
 from management.app.core.database import Base, SessionLocal, engine
 
-from data_dashboard.core.lagride_client import LagrideClient
 from data_dashboard.models import snapshot as models
 from data_dashboard.services import aggregation_service as aggregation
 
@@ -127,18 +131,28 @@ def sync_dashboard_snapshot() -> dict[str, int]:
     snapshot_date = now.date()
     ensure_tables()
 
-    # One upstream login and one list call for the whole snapshot.
-    with LagrideClient(settings) as client:
-        client.login()
-        upstream_rows = client.list_company_info()
+    # Balances and names come straight from the read-only gac instance instead
+    # of an external Lagride login; both are read over one pooled connection.
+    lookup_db = GacSessionLocal()
+    try:
+        balance_by_id = {
+            int(cid): amount
+            for cid, amount in lookup_db.execute(
+                select(
+                    company_balance.c.company_id,
+                    company_balance.c.amount_to_allocate,
+                )
+            ).all()
+        }
+        name_by_id = {
+            int(cid): name
+            for cid, name in lookup_db.execute(
+                select(company_info.c.company_id, company_info.c.company_name)
+            ).all()
+        }
+    finally:
+        lookup_db.close()
 
-    balance_by_id = {
-        int(row["companyId"]): Decimal(str(row["amountToAllocate"]))
-        for row in upstream_rows
-    }
-    name_by_id = {
-        int(row["companyId"]): row["companyName"] for row in upstream_rows
-    }
     scopes: list[int | None] = [None] + sorted(balance_by_id)
     months = enumerate_months(
         settings.dashboard_history_start_month, now.strftime("%Y-%m")
@@ -193,15 +207,15 @@ def sync_dashboard_snapshot() -> dict[str, int]:
                 )
             )
 
-            for stat_date, amount, count in per_day:
+            for point in per_day:
                 trend_rows.append(
                     {
                         "snapshot_date": snapshot_date,
                         "company_id": company_id,
-                        "month": str(stat_date)[:7],
-                        "stat_date": stat_date,
-                        "amount": amount,
-                        "order_count": count,
+                        "month": str(point["stat_date"])[:7],
+                        "stat_date": point["stat_date"],
+                        "amount": point["amount"],
+                        "order_count": point["order_count"],
                         "synced_at": now,
                     }
                 )

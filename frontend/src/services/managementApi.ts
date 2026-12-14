@@ -140,14 +140,22 @@ export interface CompanyList {
 export interface OrderRecord {
   // 19-digit bigint; sent as a string to avoid JS number precision loss.
   order_id: string;
+  // Journal id, used as a stable React row key (not shown as a column).
+  journal_id: string;
   user_id: number;
   driver_id: number | null;
   phone: string;
   start_city: string;
   end_city: string;
-  total_amount: string;
+  start_address: string;
+  end_address: string;
+  car_type_name: string;
+  car_number: string;
+  car_model: string;
+  amount: string;
   distance: string;
-  create_time: string;
+  order_create_time: string;
+  pay_time: string;
   approval_status: string;
   compliance_status: string;
   process_status: string;

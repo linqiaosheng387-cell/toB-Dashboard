@@ -50,10 +50,13 @@ def list_companies(
 def get_snapshot(
     company_id: int | None = Query(None),
     db: Session = Depends(get_db),
+    gac_db: Session = Depends(get_gac_db),
     account: str = Depends(require_account),
 ):
-    """Fixed top cards (allocation balance + headcount) from the latest snapshot."""
-    return snapshot_query_service.get_snapshot(db, account, company_id)
+    """Fixed top cards: live gac_pay allocation balance + snapshot headcount."""
+    return snapshot_query_service.get_snapshot(
+        db, gac_db, account, company_id
+    )
 
 
 @router.get("/metrics", response_model=DataDashboardMetricsOut)

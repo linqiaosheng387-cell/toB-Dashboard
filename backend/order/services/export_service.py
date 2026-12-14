@@ -1,15 +1,17 @@
-"""Excel (.xlsx) export for enterprise orders.
+"""Excel (.xlsx) export for enterprise orders at fare-payment grain.
 
 Builds a self-contained workbook with up to two sheets:
   1. summary  - report scope, headline metrics and a status breakdown
-  2. detail   - every matching order, one row per order, with filters and
-                freeze panes so finance can re-sort, sum and reconcile
+  2. detail   - every matching fare payment (journal_desc = '支付车费'), with
+                filters and freeze panes so finance can re-sort, sum and
+                reconcile
 
-The filtered statement reuses the read-side helpers, so row-level company
-isolation and every list/metrics filter are enforced exactly the same way.
-Status codes are turned into localized labels (the frontend passes the
-language), while amounts and distances stay real numbers with Excel number
-formats rather than text, so the workbook stays usable for calculations.
+Only ride-fare deductions are exported; refunds and wallet top-ups are not
+stored and never appear. Order-level aggregates (order count, distance, status
+breakdown) are computed over distinct orders, while money sums the signed
+fare payments (negative) so the total matches the fare deductions. Status
+codes are turned into localized labels; amounts and distances stay real
+numbers with Excel number formats rather than text.
 """
 from datetime import datetime
 from decimal import Decimal
@@ -28,7 +30,6 @@ from order.services import query_service, status_service
 # Brand palette, mirrored from the web UI.
 NAVY = "1F3A56"
 BLUE = "2F76B2"
-LIGHT = "EAF2F9"
 BAND = "F6F9FC"
 BORDER = "D6DEE8"
 
@@ -71,16 +72,22 @@ PRESET_LABELS: dict[str, dict[str, str]] = {
 def _column_specs(lang: str) -> list[dict]:
     labels = {
         "zh": {
-            "id": "订单号", "employee": "用户ID", "driver": "司机ID",
-            "phone": "乘客电话", "amount": "订单金额", "time": "订单创建时间",
+            "id": "订单号", "employee": "用户ID",
+            "driver": "司机ID", "phone": "乘客电话", "amount": "金额",
+            "payTime": "支付时间", "orderTime": "下单时间",
             "startCity": "起点城市", "endCity": "终点城市",
+            "startAddress": "起始详细地址", "endAddress": "终点详细地址",
+            "carType": "车型", "carBrand": "品牌名称", "carNumber": "车牌号",
             "distance": "行程公里(km)", "approval": "审批状态",
             "compliance": "合规状态", "process": "处理状态",
         },
         "en": {
-            "id": "Order ID", "employee": "User ID", "driver": "Driver ID",
-            "phone": "Phone", "amount": "Amount", "time": "Created at",
+            "id": "Order ID", "employee": "User ID",
+            "driver": "Driver ID", "phone": "Phone", "amount": "Amount",
+            "payTime": "Payment time", "orderTime": "Order time",
             "startCity": "From", "endCity": "To",
+            "startAddress": "Start address", "endAddress": "End address",
+            "carType": "Car type", "carBrand": "Brand", "carNumber": "Plate",
             "distance": "Distance (km)", "approval": "Approval",
             "compliance": "Compliance", "process": "Process",
         },
@@ -90,14 +97,20 @@ def _column_specs(lang: str) -> list[dict]:
         {"key": "employee", "header": labels["employee"], "width": 12, "kind": "text"},
         {"key": "driver", "header": labels["driver"], "width": 11, "kind": "text"},
         {"key": "phone", "header": labels["phone"], "width": 15, "kind": "text"},
-        {"key": "amount", "header": labels["amount"], "width": 16, "kind": "currency"},
-        {"key": "time", "header": labels["time"], "width": 18, "kind": "date"},
-        {"key": "startCity", "header": labels["startCity"], "width": 15, "kind": "text"},
-        {"key": "endCity", "header": labels["endCity"], "width": 15, "kind": "text"},
-        {"key": "distance", "header": labels["distance"], "width": 15, "kind": "distance"},
-        {"key": "approval", "header": labels["approval"], "width": 12, "kind": "text"},
-        {"key": "compliance", "header": labels["compliance"], "width": 12, "kind": "text"},
-        {"key": "process", "header": labels["process"], "width": 12, "kind": "text"},
+        {"key": "amount", "header": labels["amount"], "width": 14, "kind": "currency"},
+        {"key": "payTime", "header": labels["payTime"], "width": 18, "kind": "date"},
+        {"key": "orderTime", "header": labels["orderTime"], "width": 18, "kind": "date"},
+        {"key": "startCity", "header": labels["startCity"], "width": 13, "kind": "text"},
+        {"key": "endCity", "header": labels["endCity"], "width": 13, "kind": "text"},
+        {"key": "startAddress", "header": labels["startAddress"], "width": 24, "kind": "text"},
+        {"key": "endAddress", "header": labels["endAddress"], "width": 24, "kind": "text"},
+        {"key": "carType", "header": labels["carType"], "width": 10, "kind": "text"},
+        {"key": "carBrand", "header": labels["carBrand"], "width": 12, "kind": "text"},
+        {"key": "carNumber", "header": labels["carNumber"], "width": 12, "kind": "text"},
+        {"key": "distance", "header": labels["distance"], "width": 14, "kind": "distance"},
+        {"key": "approval", "header": labels["approval"], "width": 11, "kind": "text"},
+        {"key": "compliance", "header": labels["compliance"], "width": 11, "kind": "text"},
+        {"key": "process", "header": labels["process"], "width": 11, "kind": "text"},
     ]
 
 
@@ -138,7 +151,20 @@ def _build_base(
         process,
         keyword,
     )
-    return stmt.order_by(OrderRecord.create_time.desc(), OrderRecord.id.desc())
+    return stmt.order_by(OrderRecord.pay_time.desc(), OrderRecord.id.desc())
+
+
+def _distinct_order_subquery(base):
+    """One row per order with its order-level flags and distance."""
+    sub = base.subquery()
+    return select(
+        sub.c.order_id.label("order_id"),
+        func.max(sub.c.distance).label("distance"),
+        func.max(sub.c.audit_matched).label("audit_matched"),
+        func.max(sub.c.is_approved).label("is_approved"),
+        func.max(sub.c.is_violation).label("is_violation"),
+        func.max(sub.c.violation_solved).label("violation_solved"),
+    ).group_by(sub.c.order_id).subquery()
 
 
 def _status_label(code: str, lang: str) -> str:
@@ -156,13 +182,25 @@ def _cell_value(row: OrderRecord, key: str, lang: str):
     if key == "phone":
         return row.phone
     if key == "amount":
-        return float(row.total_amount)
-    if key == "time":
-        return row.create_time
+        return float(query_service._display_amount(row))
+    if key == "payTime":
+        return row.pay_time
+    if key == "orderTime":
+        return row.order_create_time
     if key == "startCity":
         return row.start_city
     if key == "endCity":
         return row.end_city
+    if key == "startAddress":
+        return row.start_address
+    if key == "endAddress":
+        return row.end_address
+    if key == "carType":
+        return row.car_type_name
+    if key == "carBrand":
+        return row.car_model
+    if key == "carNumber":
+        return row.car_number
     if key == "distance":
         return float(row.distance)
     if key == "approval":
@@ -198,45 +236,56 @@ def _scope_text(
 
 
 def _summary_numbers(db: Session, base) -> dict:
-    """Headline metrics over the filtered scope via a single aggregate query."""
+    """Headline metrics: entry-level money, distinct-order count/distance."""
     sub = base.subquery()
-    row = db.execute(
+    entry = db.execute(
         select(
+            func.count(func.distinct(sub.c.order_id)),
             func.count(),
-            func.coalesce(func.sum(sub.c.total_amount), Decimal("0")),
-            func.coalesce(func.avg(sub.c.total_amount), Decimal("0")),
-            func.coalesce(func.sum(sub.c.distance), Decimal("0")),
-            func.coalesce(func.avg(sub.c.distance), Decimal("0")),
+            func.coalesce(-func.sum(sub.c.amount), Decimal("0")),
             func.count(func.distinct(sub.c.user_id)),
             func.count(func.distinct(sub.c.driver_id)),
         )
     ).one()
+    order_count, entry_count, net_amount, active_users, active_drivers = entry
+
+    dsub = _distinct_order_subquery(base)
+    dist = db.execute(
+        select(
+            func.coalesce(func.sum(dsub.c.distance), Decimal("0")),
+            func.coalesce(func.avg(dsub.c.distance), Decimal("0")),
+        )
+    ).one()
+    avg_value = (
+        net_amount / order_count if order_count else Decimal("0")
+    )
     return {
-        "order_count": row[0],
-        "total_amount": float(row[1]),
-        "avg_amount": float(row[2]),
-        "total_distance": float(row[3]),
-        "avg_distance": float(row[4]),
-        "active_users": row[5],
-        "active_drivers": row[6],
+        "order_count": order_count,
+        "entry_count": entry_count,
+        "net_amount": float(net_amount),
+        "avg_value": float(avg_value),
+        "total_distance": float(dist[0]),
+        "avg_distance": float(dist[1]),
+        "active_users": active_users,
+        "active_drivers": active_drivers,
     }
 
 
 def _status_breakdown(db: Session, base, lang: str) -> dict[str, list[tuple]]:
-    """Count orders per derived status code, grouped on the raw audit flags."""
-    sub = base.subquery()
+    """Count distinct orders per derived status code, grouped on raw flags."""
+    dsub = _distinct_order_subquery(base)
     groups = db.execute(
         select(
-            sub.c.audit_matched,
-            sub.c.is_approved,
-            sub.c.is_violation,
-            sub.c.violation_solved,
+            dsub.c.audit_matched,
+            dsub.c.is_approved,
+            dsub.c.is_violation,
+            dsub.c.violation_solved,
             func.count(),
         ).group_by(
-            sub.c.audit_matched,
-            sub.c.is_approved,
-            sub.c.is_violation,
-            sub.c.violation_solved,
+            dsub.c.audit_matched,
+            dsub.c.is_approved,
+            dsub.c.is_violation,
+            dsub.c.violation_solved,
         )
     ).all()
     buckets: dict[str, dict[str, int]] = {
@@ -250,7 +299,6 @@ def _status_breakdown(db: Session, base, lang: str) -> dict[str, list[tuple]]:
         )
         for category, code in pairs:
             buckets[category][code] = buckets[category].get(code, 0) + count
-    # Stable display order and localized labels.
     order = {
         "approval": ["pending", "approved", "not_applicable"],
         "compliance": ["compliant", "violation", "not_applicable"],
@@ -273,7 +321,6 @@ def _thin_border() -> Border:
 
 
 def _build_summary_sheet(ws, *, db: Session, base, lang: str, scope: str,
-                        approval: str, compliance: str, process: str,
                         keyword: str, last_sync: datetime | None) -> None:
     ws.sheet_view.showGridLines = False
     thin = _thin_border()
@@ -283,7 +330,6 @@ def _build_summary_sheet(ws, *, db: Session, base, lang: str, scope: str,
     header_fill = PatternFill("solid", fgColor=BLUE)
     header_font = Font(name=FONT_NAME, color="FFFFFF", bold=True, size=10)
 
-    # Title block.
     ws.merge_cells("A1:D1")
     ws["A1"] = "订单数据导出报告" if lang == "zh" else "Order Export Report"
     ws["A1"].font = navy_font
@@ -307,7 +353,6 @@ def _build_summary_sheet(ws, *, db: Session, base, lang: str, scope: str,
         ws.cell(row_idx, 2, keyword).font = Font(name=FONT_NAME, size=10)
         row_idx += 1
 
-    # Headline metrics table.
     row_idx += 1
     ws.cell(row_idx, 1, "核心指标" if lang == "zh" else "Key metrics").font = section_font
     row_idx += 1
@@ -324,10 +369,12 @@ def _build_summary_sheet(ws, *, db: Session, base, lang: str, scope: str,
     metric_rows = [
         ("订单数" if lang == "zh" else "Order count",
          numbers["order_count"], "#,##0"),
-        ("订单金额 (GMV)" if lang == "zh" else "Total amount (GMV)",
-         numbers["total_amount"], CURRENCY_FMT),
-        ("平均客单价" if lang == "zh" else "Avg order value",
-         numbers["avg_amount"], CURRENCY_FMT),
+        ("扣款笔数" if lang == "zh" else "Fare payments",
+         numbers["entry_count"], "#,##0"),
+        ("支付金额 (GMV)" if lang == "zh" else "Fare amount (GMV)",
+         numbers["net_amount"], CURRENCY_FMT),
+        ("平均每单金额" if lang == "zh" else "Avg order value",
+         numbers["avg_value"], CURRENCY_FMT),
         ("总里程" if lang == "zh" else "Total distance (km)",
          numbers["total_distance"], DISTANCE_FMT),
         ("平均里程" if lang == "zh" else "Avg distance (km)",
@@ -338,9 +385,8 @@ def _build_summary_sheet(ws, *, db: Session, base, lang: str, scope: str,
          numbers["active_drivers"], "#,##0"),
     ]
     for i, (label, value, fmt) in enumerate(metric_rows):
-        label_cell = ws.cell(row_idx, 1, label)
+        ws.cell(row_idx, 1, label).font = Font(name=FONT_NAME, size=10, color="334155")
         value_cell = ws.cell(row_idx, 2, value)
-        label_cell.font = Font(name=FONT_NAME, size=10, color="334155")
         value_cell.font = Font(name=FONT_NAME, size=10, bold=True, color=NAVY)
         value_cell.number_format = fmt
         value_cell.alignment = Alignment(horizontal="right")
@@ -352,13 +398,12 @@ def _build_summary_sheet(ws, *, db: Session, base, lang: str, scope: str,
                 c.fill = fill
         row_idx += 1
 
-    # Status breakdown table.
     row_idx += 1
     ws.cell(row_idx, 1, "状态分布" if lang == "zh" else "Status breakdown").font = section_font
     row_idx += 1
     breakdown_header = (
-        ["分类", "状态", "订单数"] if lang == "zh"
-        else ["Category", "Status", "Orders"]
+        ["分类", "状态", "订单数"] if lang
+        == "zh" else ["Category", "Status", "Orders"]
     )
     for col, text in enumerate(breakdown_header, start=1):
         cell = ws.cell(row_idx, col, text)
@@ -374,8 +419,7 @@ def _build_summary_sheet(ws, *, db: Session, base, lang: str, scope: str,
         "process": "处理" if lang == "zh" else "Process",
     }
     band_toggle = False
-    breakdown = _status_breakdown(db, base, lang)
-    for category, entries in breakdown.items():
+    for category, entries in _status_breakdown(db, base, lang).items():
         for label, count in entries:
             ws.cell(row_idx, 1, category_names[category])
             ws.cell(row_idx, 2, label)
@@ -392,7 +436,7 @@ def _build_summary_sheet(ws, *, db: Session, base, lang: str, scope: str,
             band_toggle = not band_toggle
             row_idx += 1
 
-    ws.column_dimensions["A"].width = 22
+    ws.column_dimensions["A"].width = 20
     ws.column_dimensions["B"].width = 18
     ws.column_dimensions["C"].width = 12
     ws.column_dimensions["D"].width = 12
@@ -403,7 +447,6 @@ def _build_detail_sheet(ws, *, db: Session, base, columns: list[dict], lang: str
     header_fill = PatternFill("solid", fgColor=BLUE)
     header_font = Font(name=FONT_NAME, color="FFFFFF", bold=True, size=10)
 
-    # Header row.
     for col, spec in enumerate(columns, start=1):
         cell = ws.cell(1, col, spec["header"])
         cell.fill = header_fill
@@ -413,7 +456,6 @@ def _build_detail_sheet(ws, *, db: Session, base, columns: list[dict], lang: str
         ws.column_dimensions[get_column_letter(col)].width = spec["width"]
     ws.row_dimensions[1].height = 22
 
-    # Stream rows in batches to avoid loading every ORM object at once.
     count = 0
     for row in db.execute(base).yield_per(1000).scalars():
         excel_row = count + 2
@@ -466,8 +508,7 @@ def build_workbook(
         keyword=keyword, company_id=company_id,
     )
     wb = Workbook()
-    default_ws = wb.active
-    wb.remove(default_ws)
+    wb.remove(wb.active)
 
     if include_summary:
         ws = wb.create_sheet("汇总指标" if lang == "zh" else "Summary")
@@ -478,7 +519,6 @@ def build_workbook(
         )
         _build_summary_sheet(
             ws, db=db, base=base, lang=lang, scope=scope,
-            approval=approval, compliance=compliance, process=process,
             keyword=keyword, last_sync=last_sync,
         )
 
@@ -501,8 +541,7 @@ def build_filename(*, lang: str, include_detail: bool) -> str:
 
 def encode_content_disposition(filename: str) -> str:
     """Build a Content-Disposition header that survives non-ASCII names."""
-    ascii_fallback = "export.xlsx"
     return (
-        f"attachment; filename=\"{ascii_fallback}\"; "
+        'attachment; filename="export.xlsx"; '
         f"filename*=UTF-8''{quote(filename)}"
     )

@@ -19,8 +19,8 @@
 | recharge_threshold | emobility.recharge_list | 仅华为（company_id=14）：命中取 recharge_amount，未命中默认 30000；其他公司 null |
 | month_spend | gac_pay.pay_sub_account_journal | sub_account_type=7、按所选月份；-SUM(支付车费) - SUM(车费退款)，返回正数 |
 | month_recharge | 同上 | journal_desc 为绑定如祺通/绑定企业钱包/Recharge the balance，SUM(amount) |
-| 员工数（无环比） | gac_user.user_company.create_time | 截止时点员工数 = `create_time < 窗口截止` 的去重人数；未结束月窗口截止=当前时刻，历史月=月末 |
-| 钱包（无环比） | gac_pay.pay_sub_account_journal | 截止时点钱包 = 当前余额 − 该时点之后 type=7 流水净额；所有 journal 计算先强制 sub_account_type=7 |
+| 员工数（实时，无环比） | gac_user.user_company | 当前去重员工数，**不随月份变化**（受公司筛选约束）；卡片带"实时"标记 |
+| 钱包（实时，无环比） | gac_pay.pay_sub_account | 当前 type=7 钱包余额之和，**不随月份变化**；所有 journal 计算先强制 sub_account_type=7 |
 | 同期对齐 | time_windows.comparison_windows | 未结束月：本期 MTD 与上月对应时刻等长（精确到时分秒）；历史完整月：两个整月。本期/同期共用同一 compute_metrics |
 
 ## 1. 端点总览
@@ -92,8 +92,8 @@ Query 参数：
 
 ```json
 {
-  "employee_count": 1034,
-  "wallet_total": "25503270.24",
+  "employee_count": 1045,
+  "wallet_total": "26947040.36",
   "taxi_employee_count": 364,
   "ride_amount": "39736575.00",
   "recharge_amount": "42136522.00",
@@ -105,11 +105,11 @@ Query 参数：
 
 | 字段 | 口径 |
 |---|---|
-| employee_count | 对比窗口截止时点（`create_time < 截止`）本公司去重员工数；本月未结束即当前员工数。**无环比** |
-| wallet_total | 对比窗口截止时点各员工 type=7 钱包余额之和（无钱包按 0）；历史时点由"当前余额 − 该时点之后净流水"反推。**无环比** |
-| taxi_employee_count | 对比窗口内有"支付车费"（type=7）的去重员工数 |
-| ride_amount | 用车支出金额 = 对比窗口内支出之和（正数，= −支付车费 − 车费退款） |
-| recharge_amount | 对比窗口内被充值之和 |
+| employee_count | **实时**当前去重员工数，不随月份变化（受公司筛选约束），卡片带"实时"标记。**无环比** |
+| wallet_total | **实时**当前 type=7 钱包余额之和（无钱包按 0），不随月份变化，卡片带"实时"标记。**无环比** |
+| taxi_employee_count | 对比窗口内有"支付车费"（type=7）的去重员工数，随月份变化 |
+| ride_amount | 用车支出金额 = 对比窗口内支出之和（正数，= −支付车费 − 车费退款），随月份变化 |
+| recharge_amount | 对比窗口内被充值之和，随月份变化 |
 | *_mom（3 个） | 仅打车员工数、用车支出、被充值有环比 =（本期值 − 同期值）/ 同期值 × 100，1 位小数。**当前未结束月：本期 MTD 与上月对应时刻窗口长度精确相等；历史完整月：整月比整月。** 同期值为 0 时返回 null，前端显示 "-" |
 
 ## 3. 统一错误格式

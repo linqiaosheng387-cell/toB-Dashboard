@@ -40,16 +40,16 @@ def daily_order_trend(
     month_begin, month_end = time_windows.month_window(month)
     resolved_month = month_begin.strftime("%Y-%m")
 
-    day = func.date(OrderRecord.create_time)
+    day = func.date(OrderRecord.pay_time)
     stmt = (
         select(
             day.label("day"),
-            func.coalesce(func.sum(OrderRecord.total_amount), Decimal("0")),
-            func.count(),
+            func.coalesce(-func.sum(OrderRecord.amount), Decimal("0")),
+            func.count(func.distinct(OrderRecord.order_id)),
         )
         .where(
-            OrderRecord.create_time >= month_begin,
-            OrderRecord.create_time < month_end,
+            OrderRecord.pay_time >= month_begin,
+            OrderRecord.pay_time < month_end,
         )
         .group_by(day)
         .order_by(day)
@@ -83,15 +83,21 @@ def order_composition(
     month_begin, month_end = time_windows.month_window(month)
     resolved_month = month_begin.strftime("%Y-%m")
 
-    # Only audited orders carry approval/compliance information.
-    base = select(OrderRecord).where(
+    # Only audited orders carry approval/compliance information. Collapse to
+    # one row per order first so split payments never double-count.
+    base = select(
+        OrderRecord.order_id.label("order_id"),
+        func.max(OrderRecord.is_violation).label("is_violation"),
+        func.max(OrderRecord.violation_solved).label("violation_solved"),
+        func.max(OrderRecord.is_approved).label("is_approved"),
+    ).where(
         OrderRecord.audit_matched == 1,
-        OrderRecord.create_time >= month_begin,
-        OrderRecord.create_time < month_end,
+        OrderRecord.pay_time >= month_begin,
+        OrderRecord.pay_time < month_end,
     )
     if effective_scope is not None:
         base = base.where(OrderRecord.company_id == effective_scope)
-    sub = base.subquery()
+    sub = base.group_by(OrderRecord.order_id).subquery()
 
     # Open violations are counted first; every other audited order falls into
     # an approval segment, keeping the three groups mutually exclusive.

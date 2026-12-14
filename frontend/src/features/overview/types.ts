@@ -15,6 +15,11 @@ export type MonthlyOverviewMetrics = {
   rechargeAmount: number
   spendAmount: number
   orderCount: number
+  // Period-over-period percent vs the time-aligned previous window; null when
+  // the previous value is zero or the percentage cannot be computed.
+  rechargeAmountMom: number | null
+  spendAmountMom: number | null
+  orderCountMom: number | null
 }
 
 export type OrderComposition = {

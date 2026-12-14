@@ -46,27 +46,12 @@ def _current_wallet_total(gac_db: Session, company_scope: int | None):
     return gac_db.execute(stmt).scalar_one()
 
 
-def _headcount(gac_db: Session, company_scope: int | None, month_end) -> int:
-    """Month-end headcount: employees linked before the month ended."""
-    stmt = select(func.count(func.distinct(user_company.c.user_id))).where(
-        user_company.c.create_time < month_end
-    )
+def _current_headcount(gac_db: Session, company_scope: int | None) -> int:
+    """Current real-time headcount; never affected by the month filter."""
+    stmt = select(func.count(func.distinct(user_company.c.user_id)))
     if company_scope is not None:
         stmt = stmt.where(user_company.c.company_id == company_scope)
     return gac_db.execute(stmt).scalar_one()
-
-
-def _wallet_total(gac_db: Session, company_scope: int | None, month_end):
-    """Month-end wallet total = current balance minus net flow after month_end."""
-    current = _current_wallet_total(gac_db, company_scope)
-    future_net = gac_db.execute(
-        select(func.coalesce(func.sum(journal.c.amount), 0)).where(
-            journal.c.sub_account_type == WALLET_TYPE,
-            journal.c.create_time >= month_end,
-            journal.c.user_id.in_(_company_user_ids(company_scope)),
-        )
-    ).scalar_one()
-    return current - future_net
 
 
 def _monthly_journal_totals(
@@ -136,9 +121,13 @@ def compute_metrics(
     month_begin,
     month_end,
 ) -> dict:
-    """Return the five employee metric cards for the selected month."""
-    employee_count = _headcount(gac_db, company_scope, month_end)
-    wallet_total = _wallet_total(gac_db, company_scope, month_end)
+    """Return the five employee metric cards.
+
+    The two snapshot metrics (headcount, wallet) are real-time values and do
+    not change with the month filter; the three flow metrics use the month.
+    """
+    employee_count = _current_headcount(gac_db, company_scope)
+    wallet_total = _current_wallet_total(gac_db, company_scope)
     pay_sum, refund_sum, recharge_sum = _monthly_journal_totals(
         gac_db, company_scope, month_begin, month_end
     )

@@ -1,6 +1,6 @@
 # 数据总览（data-dashboard）接口契约
 
-> **一句话本质**：这个模块不拥有业务表，所有展示数据（企业待分配余额、员工数、月度卡片、三个可视化）都**每天定时同步一次**，落到本地快照表；看板读的是最新快照，而不是每次请求实时计算。
+> **一句话本质**：这个模块不拥有业务表。**企业待分配余额在每次请求时实时直查 `gac_pay.company_balance`（不读快照、不爬前端）**；其余数据（员工数、月度卡片、三个可视化）每天定时同步一次、落到本地快照表，卡片主值读最新快照，而月度卡片的**同口径环比**在读时按时间对齐窗口实时计算（当前月截到今天、上月同天数，历史月整月对比）。
 
 - 技术栈：FastAPI + SQLAlchemy + requests，读侧全部只读
 - 默认地址：`http://127.0.0.1:6563`
@@ -13,7 +13,7 @@
 
 - **同步时刻**：北京时间（`Asia/Shanghai`）每天 **17:00** 定点一次；后端启动时也会先同步一次保证有数据。
 - **同步范围**：从历史起始月 `DASHBOARD_HISTORY_START_MONTH`（默认 2026-05）到当前月，覆盖"全部公司"（快照里记为 `company_id=0`）和每一家公司。
-- **外部调用次数**：每次同步只登录 Lagride 一次、只调一次企业信息接口 `companyInfo/list`，其余都是对本地库的聚合。
+- **取数方式**：同步时公司余额与名称直接从只读 gac 实例读取（`gac_pay.company_balance`、`gac_user.company_info`），不登录外部系统；其余都是对本地库的聚合。
 - **幂等**：快照按 `snapshot_date` 唯一，当天重复执行只刷新行；读侧始终取最新 `snapshot_date`。
 
 ## 本地快照表（4 张，管理库，`tob_` 前缀）
@@ -31,7 +31,7 @@
 
 | 分组 | 指标 | 来源 | 口径 |
 |---|---|---|---|
-| 固定（不随月份） | available_balance | Lagride 后台 `amountToAllocate` | 企业待分配余额；全部公司为各家之和 |
+| 固定（请求时实时） | available_balance | gac_pay `company_balance.amount_to_allocate` | 每次请求实时查询；全部公司 SUM、单公司点查、无行按 0 |
 | 固定（不随月份） | employee_count | gac_user.user_company | 当前时点去重员工数（create_time < 当前时刻） |
 | 月度（随月份） | recharge_total_amount | 本地充值表 | 所选自然月 `SUM(actual_amount)` |
 | 月度（随月份） | ride_amount | 本地订单表 | 所选自然月 `SUM(total_amount)` |
@@ -46,8 +46,8 @@
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/data-dashboard/companies` | 公司下拉清单（**仅 admin**，租户 403） |
-| GET | `/data-dashboard/snapshot` | 固定卡片（企业待分配余额 + 员工数，不随月份） |
-| GET | `/data-dashboard/metrics` | 月度指标卡片（三张，随月份） |
+| GET | `/data-dashboard/snapshot` | 固定卡片（余额实时查 gac_pay + 员工数读快照，不随月份） |
+| GET | `/data-dashboard/metrics` | 月度指标卡片（三张，随月份）+ 同口径环比 |
 | GET | `/data-dashboard/daily-trend` | 每日趋势点（折线/组合图，随月份+公司） |
 | GET | `/data-dashboard/order-composition` | 审批构成三段（环形图，随月份+公司） |
 
@@ -87,7 +87,7 @@ Query 参数：
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | company_id | int \| null | 公司筛选回显；null = 全部公司 |
-| available_balance | string | 企业待分配余额（两位小数） |
+| available_balance | string | 企业待分配余额（两位小数，实时查 gac_pay `company_balance`） |
 | employee_count | int | 当前时点员工数 |
 
 ### GET /api/v1/data-dashboard/metrics
@@ -107,7 +107,10 @@ Query 参数：
   "company_id": null,
   "recharge_total_amount": "47335900.00",
   "ride_amount": "35984577.00",
-  "order_count": 2709
+  "order_count": 2709,
+  "recharge_total_amount_mom": 5.3,
+  "ride_amount_mom": -4.5,
+  "order_count_mom": -3.0
 }
 ```
 
@@ -118,6 +121,11 @@ Query 参数：
 | recharge_total_amount | string | 充值总额（两位小数） |
 | ride_amount | string | 用车金额（两位小数） |
 | order_count | int | 订单数 |
+| recharge_total_amount_mom | decimal \| null | 充值总额环比百分比（1 位小数）；对比期为 0/缺失时为 null |
+| ride_amount_mom | decimal \| null | 用车金额环比百分比（1 位小数）；规则同上 |
+| order_count_mom | decimal \| null | 订单数环比百分比（1 位小数）；规则同上 |
+
+> **环比口径（同天数对齐）**：复用 `employee.services.time_windows.comparison_windows` 产出对齐窗口。所选月为当前未结束月份时，本期截到今天、对比期取上月同样日期天数（如 12-01～12-08 对比 11-01～11-08）；历史完整月整月对比整月。百分比复用 `employee.services.mom_service._mom_pct`，对比期为 0 时返回 null。卡片主值仍读快照，环比在读时实时计算。
 
 ### GET /api/v1/data-dashboard/daily-trend
 
@@ -167,11 +175,15 @@ Query 参数：
 }
 ```
 
-## 3. Lagride 上游对接（仅后端）
+## 3. 实时余额取数与连接保活（仅后端）
 
-- 登录：`POST {LAGRIDE_BASE_URL}/login/v1/complex`，`application/x-www-form-urlencoded`，字段 `phone="#account_"+账号`、`smsCode="1"`、`password` 为 CryptoJS 兼容的 **AES-128-CBC（PKCS7，base64）** 密文。
-- 取数：`POST {LAGRIDE_BASE_URL}/qiuser/companyInfo/list`，JSON 体 `{"pageNo":1,"pageSize":100}`，带自定义头 `comm_header`、`module`、`local-language`。
-- 账号密码与所有配置统一在 **`port/.env`**（`LAGRIDE_*`、`DASHBOARD_*`），不写进前端、不下发到浏览器。
+**实时查询**：`GET /snapshot` 不再登录外部系统，而是在每次请求时通过只读 gac 引擎查询 `gac_pay.company_balance`——全部公司走 `SUM(amount_to_allocate)`、单公司按主键点查、无行按 0。逻辑封装在 `data_dashboard/services/balance_service.py`，并与管理库的员工数查询用线程池并行执行，两段耗时互不叠加。
+
+**为什么要预热与保活**：远程库新建一条物理连接（TCP + MySQL 握手）约 3.3 秒，会突破 3 秒时效；而连接建立后单次查询仅约 0.2–0.4 秒。因此应用启动时即对管理库与 gac 库各建一条连接（预热），之后每 300 秒执行一次 `SELECT 1`（保活），间隔小于引擎的 `pool_recycle=3600`，保证真实请求永远复用热连接、不承担建连开销。实测首个外部请求约 1.9 秒、稳态约 1.35 秒，均在 3 秒内。
+
+**凭证管理**：gac 与管理库的账号密码统一在 **`port/.env`**（`GAC_USER_*`、`GAC_PAY_*`、`MGMT_*`），只在后端读取，不写进前端、不下发到浏览器。
+
+> 历史 Lagride 爬取链路（`data_dashboard/core/lagride_client.py` 及 `.env` 中的 `LAGRIDE_*`）已不再被任何代码调用，仅作备用保留；确认无需后可删除该文件与相关配置。
 
 ## 4. 统一错误格式
 
